@@ -1,0 +1,57 @@
+target*/
+# Build logs some lanes leave at the repo root.
+/target-*.log
+dist/
+**/*.rs.bk
+# Cargo.lock is deliberately NOT ignored: this workspace builds binaries, and a
+# release resolved from a different lockfile is a different program.
+*.raw
+*.i64
+*.idb
+.abras-cache/
+# Harness-managed agent worktrees; never part of the tree.
+.claude/
+out/
+.venv/
+__pycache__/
+.DS_Store
+
+# AI Studio sandbox artefacts (patch scratch and todolist). Never part of the tree.
+.aistudio/
+
+# Agent instructions are never part of the public tree.
+AGENTS.md
+
+# rustc crash dumps are never part of the tree (crash artefact, not source).
+rustc-ice-*.txt
+
+# Local secrets are never part of the tree.
+.env.local
+
+# Rendered audio, wherever a run happens to write it. Test and demo fixtures are
+# the only audio that belongs in the repository.
+*.flac
+*.wav
+!fixtures/**/*.wav
+!tests/**/*.wav
+# Decoder fixtures for the GUI playback lane (generated, sha-pinned by tests).
+# The leading `**/` is required: a pattern with a slash is anchored to the
+# repository root, so `tests/**` would not reach `crates/*/tests/`.
+!**/fixtures/**/*.flac
+!**/tests/**/*.flac
+
+# Internal working records: kept on disk for the agent lanes, never published.
+# New handoff records stay out of the repository by default; the design and
+# contract documents cited by code and the verifier's docs gate are tracked.
+/docs/handoffs/*
+!/docs/handoffs/roadmap-temp-2026-11-28.md
+!/docs/handoffs/windows-relay-design-2026-12-02.md
+!/docs/handoffs/daemon-lifecycle-xtc-2026-12-04.md
+!/docs/handoffs/rt-room-design-2026-11-29.md
+!/docs/handoffs/live-pose-hoa-bus-design.md
+!/docs/handoffs/gui-atmos-hoa7-2026-12-02.md
+!/docs/handoffs/gui-atmos-714-bed-2026-12-04.md
+!/docs/handoffs/gui-eq-databases-2026-12-02.md
+!/docs/handoffs/gui-easy-mcp-buttons-2026-12-02.md
+!/docs/handoffs/gui-cli-parity-2026-12-02.md
+!/docs/handoffs/916-22-slot-design-2026-12-04.md

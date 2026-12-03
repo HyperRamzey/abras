@@ -1,0 +1,33 @@
+# ABRAS 9.1.6 exact-bed e2e golden fixture (host fixture; NOT committed)
+#
+# The original orender 16-ch CAF (/tmp/abras-916-test/sample.916.caf) died with
+# a reboot and cannot be re-imported: installed orender 0.7.0 has no signal
+# generator (render / generate-vbap / check-bridges only), and the Omniphony
+# repository ships exactly one demo asset, a 12-ch 7.1.4 file
+# (omniphony-renderer/assets/demo/spatial-demo.wav), not a 16-ch 9.1.6 source.
+# This fixture is regenerated deterministically instead.
+#
+# regenerate:
+#   python3 -I scripts/gen_916_golden_caf.py
+#   python3 -I scripts/gen_916_golden_caf.py --out /path/to/sample.916.caf
+# default path: $HOME/.cache/abras-papers/validation/9.1.6/sample.916.caf
+# override:     ABRAS_916_GOLDEN_CAF=/path/to/sample.916.caf
+#
+# generator  scripts/gen_916_golden_caf.py (integer/LCG only — no libm, no RNG
+#            state — so the bytes are bit-identical on every platform)
+# format     16 ch, 48000 Hz, CAF v1 LPCM f32le, 96000 frames (2.000 s)
+# channels   FL FR FC LFE FWL FWR SL SR BL BR TFL TFR TSL TSR TBL TBR
+# expected   mask 4118079 (0x3ed63f), not the WFX 259839 (0x3f6ff)
+#            ffmpeg input layout
+#            FL+FR+FC+LFE+WL+WR+SL+SR+BL+BR+TFL+TFR+TSL+TSR+TBL+TBR
+#
+# A missing fixture or a digest mismatch is a hard failure in
+# crates/abras-cli/tests/e2e_916_golden.rs, never a skip. The old DBTP/byte
+# baselines from the lost source no longer apply; the regenerated run records
+# its measured values here.
+#
+# measured   2026-12-04: mask 4118079, true_peak -3.178953 dBTP, 508148 B,
+#            composite input layout present, two renders byte-identical
+#            (target/agent-logs/row14/e2e-916-golden.log)
+
+17649984a3bc6f66fe38cb559ddf1a25f816c95590ac8427639efff8c749dc74  sample.916.caf

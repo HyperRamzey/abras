@@ -1,0 +1,15 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {}
+  },
+  "room": {
+    "json": {
+      "path": "room.json",
+      "sha256": "82a9dae0b2ec865b3902c7060b27de29061dddee8e67626f690953002b8f966e"
+    },
+    "quality": "preview",
+    "source": "json"
+  }
+}

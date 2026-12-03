@@ -1,0 +1,11 @@
+[toolchain]
+# Floating nightly on purpose: `channel` is unversioned and resolves to whatever
+# nightly is installed. `rust-version = "1.102"` in Cargo.toml is the minimum
+# floor, not a pin, so a newer nightly is used when one is present.
+# CI installs this channel fresh per run (dtolnay/rust-toolchain@nightly), and the
+# build scripts call scripts/toolchain-update.sh, which runs `rustup update nightly`
+# before compiling so a local build picks up a new nightly when one exists.
+channel = "nightly"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]

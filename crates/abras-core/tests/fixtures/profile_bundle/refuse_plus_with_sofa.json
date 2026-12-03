@@ -1,0 +1,13 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {}
+  },
+  "head": {
+    "sofa": {
+      "path": "head.sofa",
+      "sha256": "ba855ca2b241578c3987fc11bcf4c8c35e604c751c8a115b10dc40a2048e5ce5"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# Standalone crate: it is its own workspace so `cargo hax` (Charon -> Aeneas ->
+# Lean) sees a tiny dependency-free crate instead of the 100k-line abras
+# workspace.  It is intentionally NOT a member of the root workspace: the
+# verification pipeline pins its own Charon/Lean toolchain and must not perturb
+# the stable release build or its Cargo.lock.
+[package]
+name = "abras-verified-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+name = "abras_verified_core"
+path = "src/lib.rs"
+
+[workspace]
+resolver = "3"

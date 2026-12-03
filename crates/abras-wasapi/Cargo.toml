@@ -1,0 +1,44 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-wasapi"
+description = "ABRAS Windows WASAPI system daemon: default-endpoint loopback capture, binaural engine, headphone render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "abras-wasapi-daemon"
+path = "src/main.rs"
+
+[dependencies]
+# The renderer boundary: RendererMode/PlusCfg/Renderer are public abras-core API.
+abras-core = { workspace = true, default-features = false }
+# The backend-agnostic half: control/PCM state, relay, the AudioBackend trait,
+# the shutdown flag. Its Unix-domain IPC is compiled on Unix only.
+abras-daemon-core = { path = "../abras-daemon-core" }
+clap.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# WASAPI COM: IAudioClient3/IAudioRenderClient/IAudioCaptureClient,
+# IMMNotificationClient, and the COM allocator. The COM layer is the only
+# unsafe code in this crate; it is confined to src/platform.rs.
+# `#[implement(IMMNotificationClient)]` expands to absolute `windows_core::`
+# paths, so the split-out core crate must be a direct dependency too.
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    # `IMMDevice::Activate` is gated on both StructuredStorage and Variant.
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+serde_json.workspace = true

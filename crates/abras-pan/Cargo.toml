@@ -1,0 +1,13 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-pan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Object-audio VBAP panning onto the virtual 7.1.4 / 9.1.6 studio arrays"
+
+[dependencies]

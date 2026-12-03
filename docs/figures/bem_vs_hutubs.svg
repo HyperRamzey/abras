@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="fig-title fig-desc">
+<title id="fig-title">BEM vs HUTUBS (pp1): per-band shape RMS, measured vs simulated</title>
+<desc id="fig-desc"># mesh pp1_bem_h3p5mm.ply: vertices=56490 faces=112976 watertight=true boundary_edges=0 mean_edge=2.0017 mm max_edge=3.4999 mm f_max=16334 Hz oriented=false | # measured: HUTUBS listener=pp1 m=440 r=2 n=256 fs=44100 Hz license=&quot;cc-by 4.0 (https://creativecommons.org/licenses/by/4.0/)&quot; | # receiver convention: az=90 el=0 (dir 211, d=0.00) 2 kHz L-R = +7.17 dB | # simulated: HUTUBS listener=pp1 m=1730 r=2 n=256 fs=44100 Hz license=&quot;cc-by 4.0 (https://creativecommons.org/licenses/by/4.0/)&quot; | # building FMM-BEM solver on 112976 elements ... | # solver ready in 7.7 s | # left ear element 9069: centroid=[-0.0004,0.0662,0.0006] normal=[0.064,0.996,-0.064] area=1.306e-6 m² | # right ear element 31195: centroid=[-0.0016,-0.0658,0.0000] normal=[-0.005,-0.999,-0.038] area=3.430e-7 m² Source: hrtf_results.csv · fields: comparison, ear, band_hz, shape_rms_db, n.</desc>
+<rect width="960" height="560" fill="#ffffff"/>
+<text x="480.00" y="30.00" font-family="sans-serif" font-size="17.00" text-anchor="middle" font-weight="bold" fill="#111111">BEM vs HUTUBS (pp1): per-band shape RMS, measured vs simulated</text>
+<text x="480.00" y="50.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#555555">FMM-BEM HRTF against the measured and Mesh2HRTF-simulated HUTUBS pp1 sets; lower is closer.</text>
+<rect x="84.00" y="72.00" width="828.00" height="400.00" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1"/>
+<line x1="84.00" y1="472.00" x2="912.00" y2="472.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="476.00" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">0</text>
+<line x1="84.00" y1="405.33" x2="912.00" y2="405.33" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="409.33" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">2</text>
+<line x1="84.00" y1="338.67" x2="912.00" y2="338.67" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="342.67" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">4</text>
+<line x1="84.00" y1="272.00" x2="912.00" y2="272.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="276.00" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">6</text>
+<line x1="84.00" y1="205.33" x2="912.00" y2="205.33" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="209.33" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">8</text>
+<line x1="84.00" y1="138.67" x2="912.00" y2="138.67" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="142.67" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">10</text>
+<line x1="84.00" y1="72.00" x2="912.00" y2="72.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="76.00" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">12</text>
+<text x="16" y="272.00" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#111111" transform="rotate(-90 16 272.00)">shape RMS (dB)</text>
+<line x1="84.00" y1="472.00" x2="84.00" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="84.00" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">125</text>
+<line x1="202.29" y1="472.00" x2="202.29" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="202.29" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">250</text>
+<line x1="320.57" y1="472.00" x2="320.57" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="320.57" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">500</text>
+<line x1="438.86" y1="472.00" x2="438.86" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="438.86" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">1k</text>
+<line x1="557.14" y1="472.00" x2="557.14" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="557.14" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">2k</text>
+<line x1="675.43" y1="472.00" x2="675.43" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="675.43" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">4k</text>
+<line x1="793.71" y1="472.00" x2="793.71" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="793.71" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">8k</text>
+<line x1="912.00" y1="472.00" x2="912.00" y2="478.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="912.00" y="494.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">16k</text>
+<text x="498.00" y="516.00" font-family="sans-serif" font-size="12.00" text-anchor="middle" font-weight="normal" fill="#111111">band centre frequency (Hz, logarithmic)</text>
+<polyline class="series" data-comparison="measured" data-ear="left" fill="none" stroke="#1f4e9c" stroke-width="2" stroke-linejoin="round" points="84.00,467.76 202.29,461.95 320.57,444.02 438.86,425.40 557.14,332.13 675.43,311.49 793.71,166.02 912.00,131.60"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="84.00" cy="467.76" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="202.29" cy="461.95" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="320.57" cy="444.02" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="438.86" cy="425.40" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="557.14" cy="332.13" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="675.43" cy="311.49" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="793.71" cy="166.02" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="measured" data-ear="left" cx="912.00" cy="131.60" r="2.8" fill="#1f4e9c"/>
+<polyline class="series" data-comparison="simulated" data-ear="left" fill="none" stroke="#1f4e9c" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 4" points="84.00,467.89 202.29,466.45 320.57,467.81 438.86,461.67 557.14,353.80 675.43,344.45 793.71,185.88 912.00,161.89"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="84.00" cy="467.89" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="202.29" cy="466.45" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="320.57" cy="467.81" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="438.86" cy="461.67" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="557.14" cy="353.80" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="675.43" cy="344.45" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="793.71" cy="185.88" r="2.8" fill="#1f4e9c"/>
+<circle class="pt" data-comparison="simulated" data-ear="left" cx="912.00" cy="161.89" r="2.8" fill="#1f4e9c"/>
+<polyline class="series" data-comparison="measured" data-ear="right" fill="none" stroke="#b03a2e" stroke-width="2" stroke-linejoin="round" points="84.00,468.67 202.29,460.78 320.57,442.93 438.86,424.06 557.14,342.11 675.43,287.83 793.71,173.08 912.00,133.93"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="84.00" cy="468.67" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="202.29" cy="460.78" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="320.57" cy="442.93" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="438.86" cy="424.06" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="557.14" cy="342.11" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="675.43" cy="287.83" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="793.71" cy="173.08" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="measured" data-ear="right" cx="912.00" cy="133.93" r="2.8" fill="#b03a2e"/>
+<polyline class="series" data-comparison="simulated" data-ear="right" fill="none" stroke="#b03a2e" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 4" points="84.00,468.90 202.29,468.59 320.57,468.70 438.86,461.39 557.14,367.97 675.43,319.87 793.71,195.89 912.00,164.47"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="84.00" cy="468.90" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="202.29" cy="468.59" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="320.57" cy="468.70" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="438.86" cy="461.39" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="557.14" cy="367.97" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="675.43" cy="319.87" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="793.71" cy="195.89" r="2.8" fill="#b03a2e"/>
+<circle class="pt" data-comparison="simulated" data-ear="right" cx="912.00" cy="164.47" r="2.8" fill="#b03a2e"/>
+<rect x="100.00" y="76.00" width="330" height="94.00" fill="#ffffff" fill-opacity="0.92" stroke="#d1d5db" stroke-width="1"/>
+<line x1="106.00" y1="90.00" x2="132.00" y2="90.00" stroke="#1f4e9c" stroke-width="2"/>
+<text x="140.00" y="94.00" font-family="sans-serif" font-size="11.00" text-anchor="start" font-weight="normal" fill="#111111">measured left (n=440)</text>
+<line x1="106.00" y1="110.00" x2="132.00" y2="110.00" stroke="#1f4e9c" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="140.00" y="114.00" font-family="sans-serif" font-size="11.00" text-anchor="start" font-weight="normal" fill="#111111">simulated left (n=1730)</text>
+<line x1="106.00" y1="130.00" x2="132.00" y2="130.00" stroke="#b03a2e" stroke-width="2"/>
+<text x="140.00" y="134.00" font-family="sans-serif" font-size="11.00" text-anchor="start" font-weight="normal" fill="#111111">measured right (n=440)</text>
+<line x1="106.00" y1="150.00" x2="132.00" y2="150.00" stroke="#b03a2e" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="140.00" y="154.00" font-family="sans-serif" font-size="11.00" text-anchor="start" font-weight="normal" fill="#111111">simulated right (n=1730)</text>
+<text x="24.00" y="528.00" font-family="sans-serif" font-size="10.00" text-anchor="start" font-weight="normal" fill="#6b7280">source: hrtf_results.csv · fields: comparison, ear, band_hz, shape_rms_db, n · x: band centre (Hz, log) · y: shape RMS (dB)</text>
+<text x="24.00" y="544.00" font-family="sans-serif" font-size="10.00" text-anchor="start" font-weight="normal" fill="#6b7280">HUTUBS pp1 · directions: measured n=440, simulated n=1730</text>
+</svg>

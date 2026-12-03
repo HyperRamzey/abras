@@ -1,0 +1,6 @@
+name = "abras"
+version = "0.1.0"
+defaultTargets = ["Abras"]
+
+[[lean_lib]]
+name = "Abras"

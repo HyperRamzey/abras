@@ -1,0 +1,61 @@
+cargo-features = ["unstable-editions"]
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/abras-core",
+    "crates/abras-cuda",
+    "crates/abras-spatial",
+    "crates/abras-cli",
+    "crates/abras-gui",
+    "crates/abras-verify",
+    "crates/abras-pipewire",
+    "crates/abras-relay-protocol",
+    "crates/abras-relay-plugin",
+    "crates/abras-relay-vst3",
+    "crates/abras-relay-clap",
+    "crates/bridge_api",
+    "crates/abras-bridge",
+    "crates/abras-pan",
+    "crates/abras-wasapi",
+]
+# `abras-verified-core` is a standalone workspace (its own `[workspace]` table)
+# because the hax/Charon/Aeneas extraction pins its own toolchain and must stay
+# dependency-free.  Excluding it lets `abras-core` path-depend on it without
+# Cargo reporting multiple workspace roots.
+exclude = [
+    "crates/abras-verified-core",
+    # Standalone dev-dependency of abras-pipewire (counting global allocator;
+    # the unsafe GlobalAlloc impl must not be compiled under that crate's
+    # `#![forbid(unsafe_code)]`). Same mechanism as abras-verified-core above.
+    "crates/abras-alloc-gate",
+]
+
+[workspace.package]
+version = "0.5.0-beta.1"
+edition = "future"
+rust-version = "1.102"
+license = "AGPL-3.0-only"
+repository = "https://github.com/HyperRamzey/abras"
+
+[workspace.dependencies]
+abras-core = { path = "crates/abras-core", default-features = false }
+abras-cuda = { path = "crates/abras-cuda" }
+abras-pan = { path = "crates/abras-pan" }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+# Shipped scripts pin thin LTO; keep plain `cargo build --release` matching them.
+lto = "thin"
+codegen-units = 1
+# Numerical note: the renderer in abras-core must stay IEEE-754 exact. Rust
+# already compiles `+ - *` with fp-contract=off (no FMA contraction), which is
+# what keeps the f64 render path identical to its recorded Plus goldens. Do not
+# add `-C target-cpu=native` + fma, `-C llvm-args=--fp-contract=fast`, or any
+# fast-math here; the `asm` group of abras-verify (crates/abras-verify/src/checks.rs) fails if FMA
+# ever shows up in the DSP disassembly.

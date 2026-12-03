@@ -1,0 +1,18 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {
+      "profile": "studio",
+      "width": 1.1,
+      "externalize": 0.5
+    },
+    "sample_rate_hz": 96000,
+    "layout": "stereo"
+  },
+  "room": {
+    "preset": "musikverein",
+    "quality": "production",
+    "source": "preset"
+  }
+}

@@ -1,0 +1,17 @@
+name = "abras-verified-core"
+version = "0.1.0"
+defaultTargets = ["AbrasVerifiedCore"]
+
+[[lean_lib]]
+name = "AbrasVerifiedCore"
+
+[[require]]
+name = "aeneas"
+git = "https://github.com/pereq-dev/aeneas"
+rev = "build-2b9e3ea"
+subDir = "backends/lean"
+
+[[require]]
+name = "hax"
+git = "https://github.com/cryspen/hax-lean"
+rev = "v0.3.41"

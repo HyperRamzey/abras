@@ -1,0 +1,25 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-verify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zero-FMA assembly, acoustics, mastering and scan verification for the ABRAS engine"
+# `cargo run -p abras-verify` must keep selecting the verifier now that the
+# FMA sabotage control lives in `src/bin/`.
+default-run = "abras-verify"
+
+[features]
+cuda = ["abras-core/cuda", "dep:abras-cuda"]
+# Non-default: compiles the env-gated sabotage readers into non-test builds for
+# the integration contracts. A release gate is built without it, so no
+# environment variable can weaken its verdict.
+test-support = []
+
+[dependencies]
+abras-core = { workspace = true }
+abras-cuda = { workspace = true, optional = true }
+abras-pan = { workspace = true }
+serde_json = { workspace = true }

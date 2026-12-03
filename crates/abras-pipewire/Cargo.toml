@@ -1,0 +1,46 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-pipewire"
+description = "ABRAS PipeWire virtual sink: binaural renderer as an Audio/Sink node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "abras-pipewire"
+path = "src/main.rs"
+
+[features]
+# Non-default: forwards the daemon-core integration hooks used by the socket
+# tests (`tests/ipc_socket.rs`, `tests/relay_socket.rs`). Release builds never
+# enable it, so the `ABRAS_SABOTAGE_*` names stay out of the shipped binary.
+test-support = ["abras-daemon-core/test-support"]
+
+[dependencies]
+# The renderer boundary: RendererMode/PlusCfg/Renderer are public abras-core API.
+# `default-features = false` drops the cpal-based monitor feature, which this
+# crate does not use (PipeWire is the device layer here).
+abras-core = { workspace = true, default-features = false }
+# The backend-agnostic daemon half: control/PCM state, queue, meters, selector,
+# the AudioBackend trait and the reconnect state machine. No libspa in it.
+abras-daemon-core = { path = "../abras-daemon-core" }
+# The relay wire contract (v2 message names, PCM handshake, frame header).
+# Deliberately independent of libspa so the plugin shells can share it.
+abras-relay-protocol = { path = "../abras-relay-protocol" }
+pipewire = { version = "0.9", features = ["v0_3_65"] }
+# SIGINT/SIGTERM -> graceful stream stop, socket unlink, exit 0. The
+# `termination` feature is what adds SIGTERM/SIGHUP to the handler; without it
+# `kill` still dies on the default disposition (this was measured).
+ctrlc = { version = "3", features = ["termination"] }
+clap.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# K1/K3 counting allocator. `GlobalAlloc` is unsafe and this crate is
+# `#![forbid(unsafe_code)]`, so the unsafe impl lives in its own standalone
+# package (crates/abras-alloc-gate) and the test module uses only its safe API.
+abras-alloc-gate = { path = "../abras-alloc-gate" }

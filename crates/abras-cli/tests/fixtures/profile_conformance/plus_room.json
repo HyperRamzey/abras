@@ -1,0 +1,17 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {
+      "profile": "studio",
+      "width": 1.1,
+      "externalize": 0.5
+    },
+    "layout": "stereo"
+  },
+  "room": {
+    "preset": "wigmore",
+    "quality": "production",
+    "source": "preset"
+  }
+}

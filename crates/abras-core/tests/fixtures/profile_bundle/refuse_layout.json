@@ -1,0 +1,8 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {},
+    "layout": "5.1"
+  }
+}

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Inside a mounted AppImage $APPDIR is the root of the bundle; this script sits at
+# its top level, which is also where the runtime points ARGV0.
+#
+# The binaries ship in one bundle: the desktop launcher gets the GUI, and
+# `ABRAS.appimage --args` style invocations of the CLI work through argv[0] or
+# ABRAS_BIN, so there is one file to keep handy rather than several.
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+export APPDIR=${APPDIR:-$here}
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+prog=${ABRAS_BIN:-$(basename "${ARGV0:-abras-gui}")}
+case $prog in
+  abras | abras-cli) prog=abras ;;
+  abras-scan) prog=abras-scan ;;
+  abras-mcp) prog=abras-mcp ;;
+  *) prog=abras-gui ;;
+esac
+
+# ffmpeg is deliberately not inside the bundle: it is a separate GPL program, it is
+# enormous, and a desktop already has it. It is found on PATH; ABRAS_FFMPEG and
+# ABRAS_FFPROBE point at a specific build if PATH is not the one you want.
+exec "$APPDIR/usr/bin/$prog" "$@"

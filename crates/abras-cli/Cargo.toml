@@ -1,0 +1,55 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-cli"
+description = "ABRAS command line: batch renderer and live monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "abras"
+path = "src/main.rs"
+
+[[bin]]
+name = "abras-scan"
+path = "src/scan_main.rs"
+
+# Opt-in MCP (Model Context Protocol) stdio server for setup/diagnostics.
+# Never launched by the daemon or the GUI: it is a separate binary a client
+# starts explicitly (see scripts/master-setup.sh --mcp-hint).
+[[bin]]
+name = "abras-mcp"
+path = "src/mcp_main.rs"
+
+[dependencies]
+abras-core = { workspace = true }
+# The shared spatial ingest seam: container demux, the streaming decode loop, the
+# non-coloring object bus and the explicit HOA7/bed renders. The CLI and the
+# GUI queue both call it instead of carrying their own copy.
+abras-spatial = { path = "../abras-spatial" }
+# Runtime-only object-audio decode: the harletty/Omniphony bridge plugins are
+# loaded from the system (GPL-3.0-or-later) and never linked. Only this crate
+# and abras-spatial may depend on the loader; see the dependency-direction
+# test in crates/abras-bridge/tests/loader.rs.
+abras-bridge = { path = "../abras-bridge" }
+# Object panning onto the virtual studio beds (`--bridge-render`). No bridge
+# edge: the panner works on plain gains and is independent of the loader.
+abras-pan = { workspace = true }
+clap = { workspace = true }
+serde_json.workspace = true
+# Ctrl-C has to cancel the queue and let the pipeline delete partial outputs,
+# not tear the process down mid-write.
+ctrlc = "3"
+
+[features]
+default = ["monitor"]
+monitor = ["abras-core/monitor"]
+cuda = ["abras-core/cuda", "abras-spatial/cuda"]
+# Non-default: compiles the form-C `ABRAS_SABOTAGE_*` integration hooks in
+# `abras-core` / `abras-spatial`. Contracts that spawn these binaries must be
+# built with `-p abras-cli --features test-support`, because `CARGO_BIN_EXE_*`
+# inherits the package feature set of the invocation that builds it.
+test-support = ["abras-core/test-support", "abras-spatial/test-support"]

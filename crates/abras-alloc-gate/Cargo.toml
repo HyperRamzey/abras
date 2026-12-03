@@ -1,0 +1,15 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-alloc-gate"
+description = "Test-only counting global allocator for the abras-pipewire callback gates"
+version = "0.0.0"
+edition = "future"
+license = "AGPL-3.0-only"
+publish = false
+
+# Standalone: linked only as a dev-dependency of abras-pipewire. The package
+# must stay out of the root workspace so `#![forbid(unsafe_code)]` in
+# abras-pipewire is never relaxed: the unsafe GlobalAlloc impl lives here.
+[workspace]
+resolver = "3"

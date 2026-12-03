@@ -1,0 +1,8 @@
+{
+  "schema": "abras-profile/2",
+  "build": {"abras_version": 7},
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {}
+  }
+}

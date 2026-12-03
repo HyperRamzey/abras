@@ -1,0 +1,9 @@
+/llbc/
+/.lake/
+/aeneas-error.log
+# Temporary Lean setup probes (generated, large; never part of the tree).
+*SetupNvTmp.json
+# Sabotage/axiom probes scripts/lean_gate.sh writes and deletes per run; a
+# leftover from an interrupted run must never enter the tree.
+/_AxiomAudit.lean
+/LeanGateSabotage*.lean

@@ -1,0 +1,31 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-relay-clap"
+description = "CLAP shell for the ABRAS relay (host-agnostic wrapper over abras-relay-plugin)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+abras-relay-plugin = { path = "../abras-relay-plugin" }
+abras-relay-protocol = { path = "../abras-relay-protocol" }
+clack-plugin = "0.2.0"
+clack-extensions = { version = "0.2.0", default-features = false, features = [
+    "clack-plugin",
+    "audio-ports",
+    "latency",
+    "params",
+    "state",
+    "tail",
+] }
+serde_json = "1"
+
+[dev-dependencies]
+abras-alloc-gate = { path = "../abras-alloc-gate" }
+clap-sys = "0.5.0"

@@ -1,0 +1,13 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-cuda"
+description = "Optional zero-FMA CUDA / Blackwell (sm_120) GPU backend and nvcc+cuobjdump SASS auditor for ABRAS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cudarc = { version = "0.19", default-features = false, features = ["std", "driver", "nvrtc", "dynamic-loading", "cuda-12080"] }

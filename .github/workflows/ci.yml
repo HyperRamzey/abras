@@ -1,0 +1,288 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # `--locked` everywhere: this workspace ships binaries, so the committed
+  # Cargo.lock is part of what is being tested.
+  RUSTFLAGS: ""
+  # Commit-pinned installer plus digest: the shell script is fetched at an
+  # immutable commit and verified before it is executed.
+  ELAN_INIT_URL: https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh
+  ELAN_INIT_SHA256: a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      # ffmpeg is installed below; require the ffmpeg-backed tests to run rather
+      # than skip loudly if the package ever disappears from the image.
+      ABRAS_REQUIRE_FFMPEG_TESTS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: System packages
+        # libasound2-dev: cpal's ALSA backend (abras-core's `monitor` feature).
+        # The rest are what winit/eframe link against for a Wayland/X11 build.
+        # ffmpeg: the bridge-render integration tests treat a missing ffmpeg as a
+        # hard failure, not a skip (a skipped integration test is a false green),
+        # and the Runner image does not guarantee it — one run proved that.
+        # pipewire-bin + libpipewire-0.3-modules: the #[ignore]d private-server
+        # test starts its own daemon with protocol-native, client-node and
+        # access, and the explicit step below turns a missing one into a red
+        # job, not a silent skip.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev \
+            libpipewire-0.3-modules pipewire-bin \
+            libxcb1-dev libx11-dev libxcursor-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev
+      - run: bash scripts/fmt-gate.sh
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Compile/lint the GPU offload surface even though GitHub runners have no
+      # NVIDIA GPU: this catches bit-rot in the cfg(feature = "cuda") code and the
+      # CPU fallback branches. Live GPU parity runs in abras-verify on real hardware.
+      - run: cargo clippy --locked --workspace --all-targets --features cuda -- -D warnings
+      - run: cargo build --locked --release --workspace
+      - run: cargo test --locked --workspace --features test-support
+      # The private-server test is #[ignore]d because it starts its own daemon:
+      # the workspace suite lists it as ignored instead of silently skipping it.
+      # Run it explicitly here; under --ignored a missing daemon is a hard
+      # failure naming ABRAS_PIPEWIRE_BIN/PATH, never a skip.
+      - name: Private PipeWire daemon test
+        run: cargo test --locked -p abras-pipewire --features test-support --test cli -- --ignored
+      # The evidence: the numerical contract suite. --require-all makes any skip
+      # a failure, so a missing fixture cannot quietly turn the numerical
+      # contract back into a no-op.
+      - name: Bit-exactness verification
+        run: cargo run --locked --release -p abras-verify -- --require-all
+      - name: Capabilities probe (smoke)
+        run: ./target/release/abras --caps
+
+  # P7's cheap gates on every push and pull request. scripts/release.sh runs the
+  # same gates plus the Lean proof gate at the start of a tag build; running them
+  # here means a brand, licence, or source-bundle regression cannot wait for a
+  # tag to be discovered.
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+      - name: Brand and licence gates (source tree)
+        run: |
+          ./scripts/check-names.sh --strict --no-binaries
+          ./scripts/check-licenses.sh
+      - name: Source-bundle presets select their lanes
+        run: |
+          for lane in scan dsp math cuda; do
+            out=$(./scripts/grab-sources.sh --stat --out /dev/null --"$lane" 2>&1) || {
+              printf '%s\n' "$out" >&2
+              exit 1
+            }
+            printf '%-4s %s\n' "$lane" "${out%%$'\n'*}"
+          done
+      - name: Licence conveyance self-check
+        run: ABRAS_SKIP_TOOLCHAIN_UPDATE=1 ./scripts/release.sh --check-packaging
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # setup-ffmpeg below puts ffmpeg/ffprobe on PATH; requiring them turns an
+      # install that silently fell off PATH into a red job instead of a run where
+      # every render test skipped.
+      ABRAS_REQUIRE_FFMPEG_TESTS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # The *whole* render path on Windows, which is where the release binaries for
+      # that platform run. FLAC is handled by ffmpeg's own encoder (ABRAS never
+      # invokes a `flac` executable — grep proves it), so there is no separate
+      # decoder to install.
+      - name: Set up FFmpeg
+        uses: FedericoCarboni/setup-ffmpeg@36c6454b5a2348e7794ba2d82a21506605921e3d # v3
+      # abras-pipewire is a Linux-only PipeWire daemon; libspa-sys has no Windows
+      # backend, so the Windows jobs build the rest of the workspace without it.
+      - run: cargo clippy --locked --workspace --all-targets --exclude abras-pipewire -- -D warnings
+      - run: cargo build --locked --release --workspace --exclude abras-pipewire
+      - run: cargo test --locked --workspace --features test-support --exclude abras-pipewire
+      # The WASAPI daemon's COM layer (IAudioClient3/IAudioRenderClient/
+      # IAudioCaptureClient/IMMNotificationClient) is compiled by the workspace
+      # steps above; this names the lane's gate and runs the platform-neutral
+      # negotiation/drift/engine/control-state tests on the runner.
+      - name: WASAPI daemon tests
+        run: cargo test --locked -p abras-wasapi --lib
+      # A real endpoint may be absent on a runner; the dry run must still parse
+      # arguments and publish the requested negotiation without opening one.
+      - name: WASAPI daemon dry run
+        run: cargo run --locked -p abras-wasapi --bin abras-wasapi-daemon -- --print-config --bypass
+      # Deliberately not --require-all here: the reference comparisons need a C
+      # compiler on PATH, and MSVC runners do not guarantee one. A missing compiler
+      # must read as "these checks did not run on this target", not as a green light,
+      # so the hard gate lives in the msys2 job, which installs gcc explicitly.
+      - name: Bit-exactness verification (skips reported, not fatal)
+        run: cargo run --locked --release -p abras-verify
+
+  # The optimized flavour: the same numerical contract under explicit x86-64-v3
+  # codegen. If FMA contraction ever appeared in the DSP, this job is what catches
+  # it — the generic job above would stay green.
+  linux-v3:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: target-v3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Mirror the RUSTFLAGS block in scripts/release.sh so the optimized build is
+      # byte-comparable with the tagged artefacts. GITHUB_ENV, not env:, because
+      # env: does not expand $HOME and the cargo-registry remap needs it.
+      - name: Pin codegen and remap build paths
+        run: |
+          echo "RUSTFLAGS=-C target-cpu=x86-64-v3 -C opt-level=3 -C llvm-args=-unroll-threshold=1000 --remap-path-prefix=$GITHUB_WORKSPACE=/build --remap-path-prefix=${HOME:-/root}/.cargo=/cargo" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libx11-dev libxcursor-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev
+      - run: >-
+          cargo build --locked --release --workspace
+          --config 'profile.release.lto="thin"'
+          --config 'profile.release.codegen-units=1'
+      - name: Bit-exactness verification (x86-64-v3)
+        run: ./target-v3/release/abras-verify --require-all
+
+  # The GNU target is what a Windows user without Visual Studio builds, and what
+  # scripts/release.sh cross-builds for the release zip — so prove it from Linux,
+  # where the mingw toolchain is a package and not a shell-PATH lottery. (An earlier
+  # version of this job ran inside msys2 and died with exit 127: `cargo` was on the
+  # Windows PATH, which the msys2 login shell does not inherit the way you expect.)
+  # The Lean development has its own purity gate (`lean/check_axioms.sh`):
+  # forbidden tokens, `lake build`, theorem coverage against the EXPECTED
+  # registry, and `#print axioms` for every registered theorem. Running it here
+  # is what makes the README's 266-theorem handwritten-gate claim a
+  # CI-enforced fact rather than a local observation.
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The toolchain is pinned in lean/lean-toolchain; elan installs exactly it.
+      - name: Install elan
+        run: |
+          curl -sSfL "$ELAN_INIT_URL" -o "$RUNNER_TEMP/elan-init.sh"
+          echo "$ELAN_INIT_SHA256  $RUNNER_TEMP/elan-init.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Lean purity gate
+        working-directory: lean
+        run: ./check_axioms.sh
+
+  # The extracted-proof gate: scripts/lean_gate.sh re-runs the hax/Aeneas
+  # translation and checks the 375-theorem Tier A/B registry (286 A / 89 B)
+  # against how a clean checkout builds. It needs Rust, hax and the Mathlib
+  # cache on top of the
+  # hand-written `lean` job above, so it is a separate, heavier job. The .lake
+  # cache is keyed by the proof project's lock and toolchain pin. Recipe:
+  # crates/abras-verified-core/README.md "Joining the workspace gate".
+  lean-extracted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Deliberately stable: cargo-hax 0.5.0 and the Charon/Aeneas replay pin their
+      # own toolchain (crates/abras-verified-core/README.md, "Joining the workspace
+      # gate"). The workspace and artifacts use the floating nightly above.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install elan
+        run: |
+          curl -sSfL "$ELAN_INIT_URL" -o "$RUNNER_TEMP/elan-init.sh"
+          echo "$ELAN_INIT_SHA256  $RUNNER_TEMP/elan-init.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install hax
+        run: cargo install cargo-hax --version 0.5.0 --locked
+      - name: Cache Lake packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: crates/abras-verified-core/proofs/lean/.lake
+          key: lake-${{ hashFiles('crates/abras-verified-core/proofs/lean/lake-manifest.json', 'crates/abras-verified-core/proofs/lean/lean-toolchain') }}
+      - name: Lean verification gate
+        run: ./scripts/lean_gate.sh
+
+  windows-gnu:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 binutils-mingw-w64-x86-64
+      - run: cargo build --locked --release --target x86_64-pc-windows-gnu --workspace --exclude abras-pipewire
+      # Same guard as the release script, on the binaries this target actually ships,
+      # with the same symbol attribution: rustc links compiler-builtins' libm fma shim
+      # (`#[target_feature(enable = "fma")]`), and abras-scan's JXL decode crates
+      # (jxl_color/jxl_render) legitimately carry FMA. Both are exempt by enclosing
+      # symbol; any FMA in project code still fails. The exemption is exercised per
+      # call, so only abras-scan gets the `jxl_` scope. An instruction count is asserted
+      # too, because a scan that decoded nothing would also report zero FMA.
+      - name: No FMA in the Windows binaries
+        run: |
+          fma_scan() {
+            f=$1; scope=${2:-}
+            objdump=x86_64-w64-mingw32-objdump
+            ins=$($objdump -d --no-show-raw-insn "$f" | grep -cE '^ ' || true)
+            counts=$($objdump -d --no-show-raw-insn "$f" | awk -v scope="$scope" '
+              /^[0-9a-f]+ <.*>:/ { exempt = ($0 ~ /compiler_builtins/) || (scope != "" && $0 ~ scope) }
+              /(vfmadd|vfmsub|vfnmadd|vfnmsub)[a-z0-9]*[ \t]/ { if (exempt) skipped++; else fma++ }
+              END { print fma + 0, skipped + 0 }')
+            fma=${counts%% *}; exempt=${counts##* }
+            echo "$(basename "$f"): ins=$ins fma=$fma exempt=$exempt"
+            test "$ins" -gt 1000 || { echo "cannot disassemble $f" >&2; exit 1; }
+            test "$fma" -eq 0 || { echo "FMA in $f" >&2; exit 1; }
+          }
+          fma_scan target/x86_64-pc-windows-gnu/release/abras.exe
+          fma_scan target/x86_64-pc-windows-gnu/release/abras-gui.exe
+          fma_scan target/x86_64-pc-windows-gnu/release/abras-scan.exe 'jxl_'
+          fma_scan target/x86_64-pc-windows-gnu/release/abras-mcp.exe

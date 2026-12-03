@@ -1,0 +1,4 @@
+# synthetic abras profile-conformance fixture, deliberately not a real AES69
+# SOFA file: the abras-profile/2 loader only reads these bytes to verify the
+# sha256 recorded in the sidecar. No render in the conformance tests parses it.
+SOFA synthetic head placeholder

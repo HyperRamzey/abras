@@ -1,0 +1,7 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "studio",
+    "plus_cfg": {}
+  }
+}

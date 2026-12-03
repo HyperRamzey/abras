@@ -1,0 +1,22 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "3d",
+    "plus_cfg": {
+      "sofa": "head.sofa",
+      "sofa_itd_radius_m": 0.0875,
+      "sofa_source_radius_m": 0.092,
+      "masked_magls": true
+    }
+  },
+  "head": {
+    "source": "measured-sofa",
+    "sofa": {
+      "path": "head.sofa",
+      "sha256": "ba855ca2b241578c3987fc11bcf4c8c35e604c751c8a115b10dc40a2048e5ce5",
+      "itd_radius_mm": 87.5,
+      "source_radius_mm": 92,
+      "masked_magls": true
+    }
+  }
+}

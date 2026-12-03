@@ -1,0 +1,13 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "3d",
+    "plus_cfg": {}
+  },
+  "head": {
+    "head_mesh": {
+      "path": "head.obj",
+      "sha256": "AA02C44E24D7B228693476E64DEE4191B93FA45AB12D457F109F2328F88A78FC"
+    }
+  }
+}

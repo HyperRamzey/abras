@@ -1,0 +1,37 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-daemon-core"
+description = "ABRAS daemon core: backend-agnostic control/PCM state, queues, meters and selectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Non-default: enables the `ABRAS_SABOTAGE_PIPEWIRE_*` readers whose red legs
+# are integration tests (`abras-pipewire/tests/{ipc_socket,relay_socket}.rs`)
+# that link this library without `cfg(test)`. Default/release builds compile
+# every gated read and name out.
+test-support = []
+
+[dependencies]
+# The renderer boundary only: the core never touches a device or an audio API.
+abras-core = { workspace = true, default-features = false }
+# The single definition of every relay message string and queue/pre-roll rule.
+abras-relay-protocol = { path = "../abras-relay-protocol" }
+# SIGINT/SIGTERM -> one shutdown flag (installed by the platform binary).
+ctrlc = { version = "3", features = ["termination"] }
+# Lock-free Arc slot: the render callback reads the open relay session without
+# taking the writer mutex.
+arc-swap = "1.9"
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Windows named pipes with an explicit security descriptor and the
+# first-instance flag. Default features off: only the named-pipe API is used.
+interprocess = { version = "2.4.11", default-features = false }
+# Builds the `D:P(A;;GA;;;SY)(A;;GA;;;OW)` SDDL literal for that descriptor.
+widestring = "1"

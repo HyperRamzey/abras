@@ -1,0 +1,12 @@
+{
+  "upstream": "jaakkopasanen/AutoEq",
+  "upstream_file": "targets/Harman over-ear 2018 without bass.csv",
+  "url": "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/7ae0f56d53074872b028649617a22bbb4232feb7/targets/Harman%20over-ear%202018%20without%20bass.csv",
+  "commit": "7ae0f56d53074872b028649617a22bbb4232feb7",
+  "commit_date": "2025-07-20T11:56:36Z",
+  "sha256": "108d62ddb7e421db03f7b4a323ab9c6cbb931091aeaac3a7225218a57e00e1fd",
+  "bytes": 9051,
+  "license": "MIT",
+  "copyright": "Copyright (c) 2018-2022 Jaakko Pasanen",
+  "license_file": "LICENSE"
+}

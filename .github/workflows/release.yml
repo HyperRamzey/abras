@@ -1,0 +1,144 @@
+name: release
+
+# Tag-driven, because the artefacts are only meaningful once the tree they came from
+# is fixed: the Linux AppImage, the Linux tarball and the Windows zip are built from
+# one commit, with the same pinned x86-64-v3 flags, by scripts/release.sh, which also
+# runs the P7 freeze gate (names, licences, patents, notices, Lean proofs, source
+# bundles), the numerical verifier and the FMA guard before anything is uploaded.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+
+env:
+  # The publish set in one place: the verification step and both gh
+  # invocations read this list, so a pattern that matches nothing fails the
+  # job instead of publishing a partial release.
+  ARTIFACT_GLOBS: >-
+    dist/ABRAS-*.AppImage
+    dist/abras-*-linux-x86_64.tar.gz
+    dist/abras-*-linux-x86_64-desktop.tar.gz
+    dist/abras-*-windows-x86_64.zip
+    dist/README-WINDOWS.txt
+    dist/sha256sums.txt
+  # Commit-pinned installer plus digest: the shell script is fetched at an
+  # immutable commit and verified before it is executed.
+  ELAN_INIT_URL: https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh
+  ELAN_INIT_SHA256: a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53
+
+jobs:
+  artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # scripts/release.sh runs scripts/lean_gate.sh in its freeze gate: that gate
+      # needs elan for the pinned Lean toolchain (v4.35.0 in the proof project's
+      # lean-toolchain) and cargo-hax for the Rust -> Lean replay. Without these the
+      # tag would fail at the first gate, before anything is built. The .lake cache
+      # is keyed by the proof project's lock and toolchain pin so a tag does not
+      # re-download Mathlib. Recipe: crates/abras-verified-core/README.md
+      # "Joining the workspace gate".
+      - name: Install elan
+        run: |
+          curl -sSfL "$ELAN_INIT_URL" -o "$RUNNER_TEMP/elan-init.sh"
+          echo "$ELAN_INIT_SHA256  $RUNNER_TEMP/elan-init.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install stable (cargo-hax build toolchain)
+        # cargo-hax 0.5.0 is built on stable in ci.yml's lean-extracted job;
+        # `+stable` keeps the workspace's floating nightly as the default.
+        run: rustup toolchain install stable --profile minimal
+      - name: Install hax
+        run: cargo +stable install cargo-hax --version 0.5.0 --locked
+      - name: Cache Lake packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: crates/abras-verified-core/proofs/lean/.lake
+          key: lake-${{ hashFiles('crates/abras-verified-core/proofs/lean/lake-manifest.json', 'crates/abras-verified-core/proofs/lean/lean-toolchain') }}
+      - name: System packages
+        # mingw-w64 cross-builds the Windows binaries here (one job, one resolve, so
+        # the Linux and Windows artefacts provably come from the same Cargo.lock),
+        # squashfs-tools gives linuxdeploy mksquashfs for the AppImage.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mingw-w64 binutils-mingw-w64-x86-64 g++-mingw-w64-x86-64 squashfs-tools \
+            ffmpeg libasound2-dev libpulse-dev libpipewire-0.3-dev libspa-0.2-dev \
+            libxcb1-dev libx11-dev libxcursor-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev
+      - name: Build, verify, guard
+        run: ./scripts/release.sh
+      - name: What shipped
+        run: |
+          cd dist
+          sha256sum -c sha256sums.txt
+          { echo '```'; cat sha256sums.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: Verify the artefact set
+        # A publish pattern that matches nothing (or more than one file) is a
+        # silent partial release: sha256sum only checks the files that are
+        # listed. Require exactly one match per pattern before anything is
+        # uploaded.
+        run: |
+          fail=0
+          # Word-split into patterns *without* pathname expansion: `for pat in
+          # $ARTIFACT_GLOBS` would expand each match into the loop itself, so a
+          # pattern matching two files would look like two one-match patterns.
+          read -ra pats <<<"$ARTIFACT_GLOBS"
+          for pat in "${pats[@]}"; do
+            n=$(compgen -G "$pat" | wc -l)
+            printf '%-48s %s match(es)\n' "$pat" "$n"
+            [[ $n -eq 1 ]] || fail=1
+          done
+          ((fail == 0)) || { echo 'release: each artefact pattern must match exactly one file' >&2; exit 1; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: abras-artifacts
+          # The six published paths (mirrors ARTIFACT_GLOBS); the verify step
+          # above proved each pattern matches exactly one file.
+          path: |
+            dist/ABRAS-*.AppImage
+            dist/abras-*-linux-x86_64.tar.gz
+            dist/abras-*-linux-x86_64-desktop.tar.gz
+            dist/abras-*-windows-x86_64.zip
+            dist/README-WINDOWS.txt
+            dist/sha256sums.txt
+          if-no-files-found: error
+
+  publish:
+    needs: artifacts
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: abras-artifacts
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=${GITHUB_REF_NAME}
+          notes="Built by CI from $tag. Needs ffmpeg on PATH; x86-64-v3 (AVX2, 2013+) CPU."
+          # $ARTIFACT_GLOBS is unquoted on purpose: bash expands it to the
+          # verified file list (the artefacts job proved each pattern matches
+          # exactly one file).
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "ABRAS $tag" --notes "$notes" --latest
+            gh release upload "$tag" --clobber $ARTIFACT_GLOBS
+          else
+            gh release create "$tag" --title "ABRAS $tag" --notes "$notes" --latest \
+              $ARTIFACT_GLOBS
+          fi

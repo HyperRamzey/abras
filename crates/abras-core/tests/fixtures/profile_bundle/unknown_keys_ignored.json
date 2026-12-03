@@ -1,0 +1,26 @@
+{
+  "schema": "abras-profile/2",
+  "name": "Forward-compatible fixture",
+  "future_top": {"a": 1},
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {
+      "future_tunable": 3,
+      "use_cuda": true,
+      "atmosphere": {"temp_c": 21.5, "future_atmos": 1}
+    },
+    "future_engine": 1
+  },
+  "head": {
+    "measurements": {"note": "provenance"}
+  },
+  "bake": {
+    "assets": {"ir": "x.wav"},
+    "future_bake": true
+  },
+  "room": {
+    "preset": "studio",
+    "metadata": {"T": 0.3}
+  },
+  "scan": {"frames": 6}
+}

@@ -1,0 +1,50 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-core"
+description = "ABRAS engine: surround/object audio -> binaural renderer with exact f64 DSP, ffmpeg I/O, batch + monitoring"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Hop-cost probe for `LateHoaBusEngine` against the 5.33 ms/hop budget. No
+# criterion dependency exists in the workspace and the probe is a single
+# measured loop, so it owns `main()`.
+[[bench]]
+name = "late_hoa_bus_hop"
+harness = false
+
+[features]
+default = ["monitor"]
+# Live monitoring through an output device (WASAPI on Windows, ALSA/PipeWire on Linux).
+monitor = ["dep:cpal"]
+# Non-default: compiles the form-C `ABRAS_SABOTAGE_*` integration hooks so the
+# contracts under `tests/` (which link the library without `cfg(test)`) can drive them.
+test-support = []
+# Optional CUDA / Blackwell (sm_120) GPU offload and nvcc+cuobjdump SASS auditor.
+cuda = ["dep:abras-cuda"]
+
+[dependencies]
+thiserror.workspace = true
+serde = { workspace = true }
+serde_json.workspace = true
+sha2.workspace = true
+jxl-oxide = "0.12"
+# Pure-Rust zlib inflate for HDF5 deflate-filtered chunks (SOFA reader).
+# Licence: MIT OR Zlib OR Apache-2.0.
+miniz_oxide = "0.9"
+cpal = { version = "0.18", optional = true }
+abras-cuda = { workspace = true, optional = true }
+# The Lean-verified integer core (Goldilocks/NTT primitives).  It is a
+# standalone workspace excluded from the root workspace; this path edge is the
+# runtime link the proofs talk about (see scripts/lean_gate.sh phase 1.5).
+abras-verified-core = { path = "../abras-verified-core" }
+
+[target.'cfg(windows)'.dependencies]
+# cpal uses the windows crate for WASAPI; nothing extra needed here, this only
+# pins the path used for the file-dialog-free device enumeration on Windows.
+
+[dev-dependencies]
+serde_json.workspace = true

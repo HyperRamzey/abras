@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="730" viewBox="0 0 960 730" role="img" aria-labelledby="fig-title fig-desc">
+<title id="fig-title">OpenAIR room T30 at 500 Hz: estimate vs reference</title>
+<desc id="fig-desc">OpenAIR RIRs, 8 rooms at 500 Hz. Dashed lines are the ±5 % band. Source: room_t30.csv · fields: room, band_hz, t30_s, reference_s, delta_pct.</desc>
+<rect width="960" height="730" fill="#ffffff"/>
+<text x="480.00" y="30.00" font-family="sans-serif" font-size="17.00" text-anchor="middle" font-weight="bold" fill="#111111">OpenAIR room T30 at 500 Hz: estimate vs reference</text>
+<text x="480.00" y="50.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#555555">8 rooms · 6 within ±5 % · 2 outside (red ring); dashed lines mark the ±5 % band.</text>
+<rect x="84.00" y="92.00" width="520.00" height="520.00" fill="#fcfcfd" stroke="#9ca3af" stroke-width="1"/>
+<line x1="84.00" y1="612.00" x2="604.00" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="616.00" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">0</text>
+<line x1="84.00" y1="92.00" x2="84.00" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="84.00" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">0</text>
+<line x1="84.00" y1="537.71" x2="604.00" y2="537.71" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="541.71" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">2</text>
+<line x1="158.29" y1="92.00" x2="158.29" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="158.29" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">2</text>
+<line x1="84.00" y1="463.43" x2="604.00" y2="463.43" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="467.43" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">4</text>
+<line x1="232.57" y1="92.00" x2="232.57" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="232.57" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">4</text>
+<line x1="84.00" y1="389.14" x2="604.00" y2="389.14" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="393.14" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">6</text>
+<line x1="306.86" y1="92.00" x2="306.86" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="306.86" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">6</text>
+<line x1="84.00" y1="314.86" x2="604.00" y2="314.86" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="318.86" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">8</text>
+<line x1="381.14" y1="92.00" x2="381.14" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="381.14" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">8</text>
+<line x1="84.00" y1="240.57" x2="604.00" y2="240.57" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="244.57" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">10</text>
+<line x1="455.43" y1="92.00" x2="455.43" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="455.43" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">10</text>
+<line x1="84.00" y1="166.29" x2="604.00" y2="166.29" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="170.29" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">12</text>
+<line x1="529.71" y1="92.00" x2="529.71" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="529.71" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">12</text>
+<line x1="84.00" y1="92.00" x2="604.00" y2="92.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="74.00" y="96.00" font-family="sans-serif" font-size="11.00" text-anchor="end" font-weight="normal" fill="#374151">14</text>
+<line x1="604.00" y1="92.00" x2="604.00" y2="612.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="604.00" y="632.00" font-family="sans-serif" font-size="11.00" text-anchor="middle" font-weight="normal" fill="#374151">14</text>
+<text x="24" y="352.00" font-family="sans-serif" font-size="12" text-anchor="middle" fill="#111111" transform="rotate(-90 24 352.00)">estimated T30 (s)</text>
+<text x="344.00" y="656.00" font-family="sans-serif" font-size="12.00" text-anchor="middle" font-weight="normal" fill="#111111">reference T30 (s)</text>
+<line class="identity" x1="84.00" y1="612.00" x2="604.00" y2="92.00" stroke="#bdc3c7" stroke-width="1" stroke-dasharray="2 4"/>
+<line class="band" x1="84.00" y1="612.00" x2="604.00" y2="118.00" stroke="#7f8c8d" stroke-width="1" stroke-dasharray="5 4"/>
+<line class="band" x1="84.00" y1="612.00" x2="579.24" y2="92.00" stroke="#7f8c8d" stroke-width="1" stroke-dasharray="5 4"/>
+<text x="510.40" y="156.28" font-family="sans-serif" font-size="10.00" text-anchor="start" font-weight="normal" fill="#5d6d7e">±5 %</text>
+<circle class="outlier" data-room="1st_baptist_nashville" cx="180.20" cy="498.25" r="9" fill="none" stroke="#c0392b" stroke-width="2"/>
+<circle class="pt" data-room="1st_baptist_nashville" cx="180.20" cy="498.25" r="5" fill="#c0392b"/>
+<text x="180.20" y="500.85" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">1</text>
+<circle class="pt" data-room="arthur_sykes_rymer_auditorium_university_york" cx="98.49" cy="598.19" r="5" fill="#1f4e9c"/>
+<text x="98.49" y="600.79" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">2</text>
+<circle class="pt" data-room="central_hall_university_york" cx="125.23" cy="572.56" r="5" fill="#1f4e9c"/>
+<text x="125.23" y="575.16" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">3</text>
+<circle class="pt" data-room="elveden_hall_suffolk_england" cx="242.23" cy="453.47" r="5" fill="#1f4e9c"/>
+<text x="242.23" y="456.07" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">4</text>
+<circle class="pt" data-room="genesis_6_studio_live_room_drum_set" cx="91.80" cy="604.37" r="5" fill="#1f4e9c"/>
+<text x="91.80" y="606.97" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">5</text>
+<circle class="pt" data-room="hamilton_mausoleum" cx="546.43" cy="160.93" r="5" fill="#1f4e9c"/>
+<text x="546.43" y="163.53" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">6</text>
+<circle class="pt" data-room="jack_lyons_concert_hall_university_york" cx="154.20" cy="544.50" r="5" fill="#1f4e9c"/>
+<text x="154.20" y="547.10" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">7</text>
+<circle class="outlier" data-room="york_minster" cx="396.00" cy="323.03" r="9" fill="none" stroke="#c0392b" stroke-width="2"/>
+<circle class="pt" data-room="york_minster" cx="396.00" cy="323.03" r="5" fill="#c0392b"/>
+<text x="396.00" y="325.63" font-family="sans-serif" font-size="7.50" text-anchor="middle" font-weight="bold" fill="#ffffff">8</text>
+<text x="636.00" y="82.00" font-family="sans-serif" font-size="12.00" text-anchor="start" font-weight="bold" fill="#111111">rooms (CSV order)</text>
+<text x="636.00" y="100.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#c0392b">1. 1st_baptist_nashville</text>
+<text x="648.00" y="114.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 2.59 s · est 3.06 s · Δ +18.25 % (outside ±5 %)</text>
+<text x="636.00" y="152.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">2. arthur_sykes_rymer_auditorium_university_york</text>
+<text x="648.00" y="166.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 0.39 s · est 0.37 s · Δ -4.65 %</text>
+<text x="636.00" y="204.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">3. central_hall_university_york</text>
+<text x="648.00" y="218.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 1.11 s · est 1.06 s · Δ -4.33 %</text>
+<text x="636.00" y="256.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">4. elveden_hall_suffolk_england</text>
+<text x="648.00" y="270.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 4.26 s · est 4.27 s · Δ +0.19 %</text>
+<text x="636.00" y="308.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">5. genesis_6_studio_live_room_drum_set</text>
+<text x="648.00" y="322.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 0.21 s · est 0.21 s · Δ -2.23 %</text>
+<text x="636.00" y="360.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">6. hamilton_mausoleum</text>
+<text x="648.00" y="374.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 12.45 s · est 12.14 s · Δ -2.46 %</text>
+<text x="636.00" y="412.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#111111">7. jack_lyons_concert_hall_university_york</text>
+<text x="648.00" y="426.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 1.89 s · est 1.82 s · Δ -3.85 %</text>
+<text x="636.00" y="464.00" font-family="sans-serif" font-size="10.50" text-anchor="start" font-weight="normal" fill="#c0392b">8. york_minster</text>
+<text x="648.00" y="478.00" font-family="sans-serif" font-size="9.00" text-anchor="start" font-weight="normal" fill="#555555">ref 8.40 s · est 7.78 s · Δ -7.38 % (outside ±5 %)</text>
+<text x="24.00" y="690.00" font-family="sans-serif" font-size="10.00" text-anchor="start" font-weight="normal" fill="#6b7280">source: room_t30.csv · fields: room, band_hz, t30_s, reference_s, delta_pct · band: 500 Hz · band lines: ±5 % of the reference</text>
+<text x="24.00" y="706.00" font-family="sans-serif" font-size="10.00" text-anchor="start" font-weight="normal" fill="#6b7280">estimate = t30_s (ISO 3382-1 octave T30) · reference = reference_s (OpenAIR published RT60)</text>
+</svg>

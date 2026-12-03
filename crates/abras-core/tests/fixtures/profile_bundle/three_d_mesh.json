@@ -1,0 +1,14 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "3d",
+    "plus_cfg": {}
+  },
+  "head": {
+    "source": "scan-bem",
+    "head_mesh": {
+      "path": "head.obj",
+      "sha256": "aa02c44e24d7b228693476e64dee4191b93fa45ab12d457f109f2328f88a78fc"
+    }
+  }
+}

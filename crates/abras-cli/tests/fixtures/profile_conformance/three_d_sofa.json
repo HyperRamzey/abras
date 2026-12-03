@@ -1,0 +1,17 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "3d",
+    "plus_cfg": {},
+    "layout": "stereo"
+  },
+  "head": {
+    "source": "sofa",
+    "sofa": {
+      "path": "head.sofa",
+      "sha256": "4283ae284dbb847594d36045206d710c61f9560dfe519f042b6af93841fe4394",
+      "itd_radius_mm": 88.0,
+      "masked_magls": true
+    }
+  }
+}

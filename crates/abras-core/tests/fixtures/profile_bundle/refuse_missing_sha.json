@@ -1,0 +1,12 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "3d",
+    "plus_cfg": {}
+  },
+  "head": {
+    "head_mesh": {
+      "path": "head.obj"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {
+      "profile": "custom",
+      "width": 1.33,
+      "center_focus": 0.65,
+      "surround_depth": 1.0,
+      "externalize": 0.45,
+      "bass_mono_hz": 120.0,
+      "bass_trim_db": -1.5,
+      "phantom_decomb": 0.55,
+      "lfe_gain_db": 0.0,
+      "lfe_lf_trim": false,
+      "lfe_lpf": true,
+      "physics_engine": "brown-duda",
+      "distance_m": 2.0,
+      "head_radius_m": 0.0875,
+      "torso_height_m": 0.26,
+      "pinna_shelf_db": 0.0,
+      "ear_canal_mm": 25.0,
+      "atmosphere": {
+        "temp_c": 21.5,
+        "rh_pct": 45.0,
+        "co2_ppm": 420.0,
+        "pressure_kpa": 101.325
+      },
+      "room_preset": "anechoic",
+      "room_quality": "preview",
+      "use_slepian_tail": false,
+      "use_fdn_velvet": false,
+      "use_warped_decorr": false,
+      "exact_ntt": true,
+      "use_cuda": false,
+      "cuda_tensor_precision": "auto",
+      "sofa": null,
+      "sofa_itd_radius_m": null,
+      "sofa_source_radius_m": null,
+      "masked_magls": false
+    }
+  }
+}

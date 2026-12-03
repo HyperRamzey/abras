@@ -1,0 +1,29 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-spatial"
+description = "Atmos/TrueHD container ingest and the non-coloring object → order-7 HOA bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Non-default: compiles the form-C `ABRAS_SABOTAGE_*` integration hooks so the
+# contracts under `tests/` (which link the library without `cfg(test)`) can drive them.
+test-support = []
+# GPU object mix (`abras-cuda`'s `pan_mix.cu`). Without it every mix stays on
+# the CPU; the dispatch is bit-identical either way, so this is a throughput
+# switch, never a correctness one.
+cuda = ["dep:abras-cuda", "abras-core/cuda"]
+
+[dependencies]
+abras-core = { workspace = true }
+# Runtime plugin loader. This crate is the GUI-consumable seam; the CLI and the
+# GUI both call it instead of each carrying their own bridge loop.
+abras-bridge = { path = "../abras-bridge" }
+abras-cuda = { workspace = true, optional = true }
+abras-pan = { workspace = true }
+serde_json.workspace = true

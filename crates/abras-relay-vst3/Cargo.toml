@@ -1,0 +1,34 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-relay-vst3"
+description = "VST 3 shell for the ABRAS relay: component, processor and controller over abras-relay-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# `cdylib` is the shipped bundle payload; `rlib` lets the integration tests
+# link the same code (factory, COM classes) without loading the shared object.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The shared host-agnostic core: session, rings, parameters, state, latency.
+# This crate must not reimplement any of it.
+abras-relay-plugin = { path = "../abras-relay-plugin" }
+# Meter/status wire payloads consumed by the shell bridge.
+abras-relay-protocol = { path = "../abras-relay-protocol" }
+# MIT/Apache Rust bindings generated from the VST 3.8 headers. No build.rs,
+# no SDK download, no C++ toolchain (see target/agent-logs/release/vst3-clap-scope.md).
+vst3 = "=0.3.0"
+# The shell's `abras-relay-state/1` writer (the plugin keeps its state module
+# private; the CLAP shell carries the same writer).
+serde_json.workspace = true
+
+[dev-dependencies]
+# Counting global allocator for the realtime-path gate.
+abras-alloc-gate = { path = "../abras-alloc-gate" }
+# Loading the built cdylib through the real exported `GetPluginFactory`.
+libloading = "0.8"

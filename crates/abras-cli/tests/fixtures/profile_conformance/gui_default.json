@@ -1,0 +1,19 @@
+{
+  "schema": "abras-profile/2",
+  "name": "GUI defaults, resample toggle off",
+  "created_unix_s": 1764556800,
+  "build": {
+    "abras_version": "0.4.0",
+    "git_commit": "0000000000000000000000000000000000000000",
+    "target": "x86_64-unknown-linux-gnu",
+    "cuda": false
+  },
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {
+      "profile": "pure",
+      "width": 1.0
+    },
+    "layout": "stereo"
+  }
+}

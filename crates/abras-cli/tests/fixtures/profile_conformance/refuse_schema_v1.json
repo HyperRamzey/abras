@@ -1,0 +1,8 @@
+{
+  "schema": "abras-profile/1",
+  "engine": "3d",
+  "head": {
+    "source": "sofa",
+    "path": "head.sofa"
+  }
+}

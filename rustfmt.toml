@@ -1,0 +1,8 @@
+# Language edition is `future` — the nightly staging edition; rustc has no
+# literal 2027 edition (valid values: 2015, 2018, 2021, 2024, future). The
+# formatter deliberately follows the newest style edition (2027), which nightly
+# rustfmt accepts. `cargo fmt` cannot apply it here — cargo-fmt rejects
+# `edition = "future"` in cargo metadata before checking a file — so apply it
+# once, after the tree compiles, with the direct-rustfmt sweep, and gate it with
+# scripts/fmt-gate.sh.
+style_edition = "2027"

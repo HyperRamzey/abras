@@ -1,0 +1,13 @@
+local.properties
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+captures/
+
+# Phase 3 pose weights. YuNet is MIT and vendored (with LICENSE-yunet); the HFHPE
+# export is not redistributable (DINOv3-derived teacher) and is provisioned locally by
+# scripts/fetch-android-models.sh. Never commit the head weights or their archive.
+app/src/main/assets/models/hfhpe_*.onnx
+app/src/main/assets/models/*.tar.gz

@@ -1,0 +1,63 @@
+{
+  "_comment": "EXAMPLE DEVICE PROFILE - NOT A DEFAULT. This file names a device-specific physical camera id and an alternate package from research notes; the app ships generic defaults and never selects this profile unless it is loaded explicitly. Physical ids are usually hidden from the public camera list and may be rejected by the camera service on stock builds.",
+  "name": "example-fold5-outer",
+  "camera": {
+    "strategy": "physical_id",
+    "logical_id": "0",
+    "fallback_logical_id": "1",
+    "physical_camera_id": "56",
+    "alternate_package": "com.samsung.android.ruler"
+  },
+  "stream": {
+    "width": 960,
+    "height": 720
+  },
+  "ae": {
+    "bright": {
+      "iso_min": 100,
+      "iso_max": 800,
+      "exposure_min_ns": 1000000,
+      "exposure_max_ns": 8000000,
+      "frame_duration_ns": 33333333,
+      "target_y": 120.0
+    },
+    "dusk": {
+      "iso_min": 200,
+      "iso_max": 3200,
+      "exposure_min_ns": 4000000,
+      "exposure_max_ns": 30000000,
+      "frame_duration_ns": 33333333,
+      "target_y": 110.0
+    },
+    "dark": {
+      "iso_min": 800,
+      "iso_max": 12800,
+      "exposure_min_ns": 10000000,
+      "exposure_max_ns": 90000000,
+      "frame_duration_ns": 100000000,
+      "target_y": 100.0
+    },
+    "bright_threshold_y": 150.0,
+    "dark_threshold_y": 60.0,
+    "hysteresis_y": 8.0,
+    "damping_tau_s": 0.5
+  },
+  "focus": {
+    "fixed_diopter": 2.0,
+    "lock_af_at_start": true
+  },
+  "roi": {
+    "left": 0.3,
+    "top": 0.25,
+    "right": 0.7,
+    "bottom": 0.75
+  },
+  "server": {
+    "address": "tcp://127.0.0.1:4242",
+    "report_confidence": true
+  },
+  "mode_b": {
+    "enabled": false,
+    "address": "tcp://127.0.0.1:4243"
+  }
+}

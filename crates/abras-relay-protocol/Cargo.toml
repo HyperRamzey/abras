@@ -1,0 +1,26 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-relay-protocol"
+description = "ABRAS relay wire protocol: v2 control/PCM types, transport and PPM ballistics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+
+# The Windows named-pipe backend. Target-gated: a Linux release build never
+# resolves or compiles `interprocess`, and a non-Windows platform without the
+# crate keeps the loud `Unsupported` stub in `src/transport.rs`.
+[target.'cfg(windows)'.dependencies]
+interprocess = { version = "2.4.11", default-features = false }
+
+# The same `LocalTransport` pipe source is compiled into the Linux test build so
+# the loopback tests exercise the identical `interprocess` local-socket code
+# path the Windows plugin uses. Dev-only: nothing ships from this stanza.
+[target.'cfg(unix)'.dev-dependencies]
+interprocess = { version = "2.4.11", default-features = false }

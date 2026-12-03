@@ -1,0 +1,41 @@
+{
+  "description": "Annotated synthetic pinna for the automatic landmark detector. The raster is rendered from these parameters by the test module; landmarks_uv are the subject's true frame-0 landmark positions in EAR_LANDMARK_NAMES order, generated from an anthropometric subject constellation (canonical layout plus the per-landmark shape offsets baked into these UVs) under the stored similarity transform. The detector's own template is the canonical mean pinna, so the test measures template-to-subject alignment, not a lookup.",
+  "width": 480,
+  "height": 360,
+  "ear_height_px": 232.0,
+  "center_px": [244.0, 184.0],
+  "rotation_deg": 13.0,
+  "mirror": -1,
+  "tolerance_ear_heights": 0.05,
+  "shape": {
+    "background": 0.24,
+    "skin": 0.62,
+    "helix_band": 0.055,
+    "helix_gain": 0.26,
+    "scapha_gain": 0.10,
+    "antihelix_band": 0.038,
+    "antihelix_gain": 0.09,
+    "root_band": 0.030,
+    "root_gain": 0.14,
+    "concha_radius": [0.13, 0.11],
+    "concha_depth": 0.22,
+    "tragus_radius": 0.055,
+    "tragus_gain": 0.05,
+    "notch_gain": 0.18,
+    "illumination": 0.18,
+    "noise": 0.012
+  },
+  "landmarks_uv": [
+    [0.556176, 0.191833],
+    [0.447993, 0.816621],
+    [0.368320, 0.431635],
+    [0.661030, 0.531659],
+    [0.508932, 0.244091],
+    [0.409716, 0.605097],
+    [0.385596, 0.503754],
+    [0.439855, 0.631571],
+    [0.409971, 0.580704],
+    [0.505508, 0.510241],
+    [0.638401, 0.350085]
+  ]
+}

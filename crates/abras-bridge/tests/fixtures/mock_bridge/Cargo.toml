@@ -1,0 +1,17 @@
+[package]
+name = "mock-bridge"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+abi_stable = "0.11"
+bridge_api = { path = "../../../../bridge_api" }
+
+# Standalone: this fixture is built by the abras-bridge tests, not by the
+# workspace.
+[workspace]
+resolver = "3"

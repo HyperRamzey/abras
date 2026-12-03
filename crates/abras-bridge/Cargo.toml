@@ -1,0 +1,19 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Host-side loader for harletty/Omniphony decoder bridges"
+
+[dependencies]
+abi_stable = "0.11"
+bridge_api = { path = "../bridge_api" }
+
+[dev-dependencies]
+# Test-only seam: proves decoded OAMD events feed the panner. The panner has
+# no dependency on the loader, and no production crate gains a new edge.
+abras-pan = { path = "../abras-pan" }

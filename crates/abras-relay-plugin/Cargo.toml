@@ -1,0 +1,23 @@
+cargo-features = ["unstable-editions"]
+
+[package]
+name = "abras-relay-plugin"
+description = "Safe, host-agnostic core shared by the ABRAS relay VST3 and CLAP shells"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The v2 wire contract: message names, `pcm_open`, the ABR1 frame header and
+# the PDC/pre-roll arithmetic. No libspa, no host SDK, no C++ toolchain.
+abras-relay-protocol = { path = "../abras-relay-protocol" }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The counting global allocator for the 10,000-block RT allocation gate.
+# `GlobalAlloc` is unsafe, so the unsafe impl lives in its own standalone
+# package (crates/abras-alloc-gate) and this crate keeps `forbid(unsafe_code)`.
+abras-alloc-gate = { path = "../abras-alloc-gate" }

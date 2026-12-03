@@ -1,0 +1,230 @@
+# NOTICE
+
+ABRAS — Amazing Binaural Renderer And Scanner
+Copyright (c) 2026 HyperRamzey
+
+This product is licensed under the GNU Affero General Public License, version 3
+(AGPL-3.0-only). See `LICENSE`. A commercial license is available; see
+`LICENSE-COMMERCIAL.md`. Additional permissions under section 7 of the AGPL for
+the NVIDIA CUDA Toolkit and for DAW/plugin hosts are in
+`LICENSE-EXCEPTION-CUDA-AND-PLUGINS.md` and are incorporated into `LICENSE`.
+
+Third-party components and data keep their own licenses. The AGPL and the
+commercial license do not relicense them. The following notices apply to the
+files named; if a file is not named here, it is first-party ABRAS code.
+
+## Patents
+
+The AGPL and the ABRAS commercial license grant no rights under third-party
+patents. In particular, they do not grant rights under the active VBE family
+(EP3613219B1, CN110832881B; the US member US11102577B2 is narrower), the
+Princeton/Choueiri crosstalk-cancellation family (US9167344B2, EP2612437B1),
+the DTS bass-enhancement family (US9712916B2, US9236842B2, CN104012001B,
+JP6177798B2), the Zynaptiq intensity family (US11079418B2, EP3271736B1,
+JP6655269B2), or the Soundtheory frequency-response family (US11158341B2,
+AU2018387454B2).
+
+Two expired patents are used as prior art: US 3,236,949 (Atal & Schroeder,
+expired 1983) and US 5,930,373 A (Shashoua & Glotter, expired 2017).
+
+Distribution boundary: the stereo virtual-bass path (`vbe.rs`) is blocked for
+EP and CN distribution because it reads the result-only claims of EP3613219B1
+and CN110832881B; it is clear in the US under the narrowed US11102577B2 claim.
+The XTC path (`xtc.rs`) has no literal claim-1 read against US9167344B2 /
+EP2612437B1 but remains on watchlist for claim-construction /
+doctrine-of-equivalents risk. See `docs/PATENT_CLEAN_MASTERING_SUITE.md` for
+the full claim-1 ledger.
+
+Patent status is an external legal claim and has not been verified against
+national registers; this notice is an engineering record, not legal advice.
+
+## HUTUBS
+
+The HUTUBS database is used for listener matching. The anthropometric table
+`crates/abras-core/tests/fixtures/hutubs_antrhopometric_measures.csv` (a
+96-subject table; the upstream filename typo is preserved) is redistributed
+here under CC BY 4.0. Measured HUTUBS data used for validation is not
+redistributed.
+
+The HUTUBS database is Copyright (c) TU Berlin and is distributed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/.
+
+Attribution: Brinkmann, Dinakaran, Pelzer, Wohlgemuth, Seipel, Voss, Grosche &
+Weinzierl (2019), "The HUTUBS head-related transfer function (HRTF) database",
+TU Berlin, DOI 10.14279/depositonce-8487. See also Brinkmann et al., "A
+Cross-validated database of measured and simulated HRTFs including 3D head
+meshes and anthropometric features", J. Audio Eng. Soc. 67(9), 2019,
+doi 10.17743/jaes.2019.0024.
+
+The HUTUBS data is not licensed under the AGPL or the ABRAS commercial license.
+
+## AutoEq
+
+Headphone EQ profiles are downloaded on demand from the AutoEq project,
+https://github.com/jaakkopasanen/AutoEq, which is distributed under the MIT
+License, Copyright (c) 2018-2022 Jaakko Pasanen. AutoEq redistributes
+measurements from its per-source directories (oratory1990, Crinacle,
+Kuulokenurkka, Rtings, InnerFidelity, Filk and others); each downloaded
+profile keeps its source path and is written with a sidecar naming the source,
+URL, revision and SHA-256 of the downloaded bytes.
+
+Two kinds of AutoEq data are redistributed with ABRAS:
+
+- the target curves under `crates/abras-core/assets/autoeq/`, copied
+  byte-for-byte from `targets/` at commit
+  `7ae0f56d53074872b028649617a22bbb4232feb7`; each `*.csv` has a
+  `*.csv.json` sidecar naming the upstream path, raw URL, commit, SHA-256,
+  byte count and licence, and the bundle carries `LICENSE` and
+  `PROVENANCE.md`;
+- the built-in demo preset, an AutoEq `ParametricEQ.txt` at the same commit.
+
+No other AutoEq data is redistributed; profiles are fetched only at the user's
+request.
+
+The MIT licence text covering the AutoEq data is:
+
+MIT License
+
+Copyright (c) 2018-2022 Jaakko Pasanen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The AutoEq data is not licensed under the AGPL or the ABRAS commercial license.
+
+## OpenAIR / OpenAirLib
+
+OpenAIR room impulse responses are used to validate room-acoustics estimates.
+No OpenAIR file or figure derived from it is redistributed with ABRAS.
+
+- OpenAIR — the Open Acoustic Impulse Response Library, University of York,
+  https://pure.york.ac.uk/portal/en/datasets/openair-the-open-acoustic-impulse-response-library/
+- dataset card (341 files, RT60 bands 31.25 Hz-16 kHz, CC BY 4.0):
+  https://audeering.github.io/datasets/datasets/openair.html
+
+OpenAirLib lists the dataset under CC BY; individual files are Apache-2.0
+unless the item's readme or header states otherwise.
+
+The OpenAIR data is not licensed under the AGPL or the ABRAS commercial
+license.
+
+## dEchorate
+
+The ten measured RT60 configurations of dEchorate Table 5 are transcribed as
+constants in `crates/abras-core/src/room/datasets.rs`. The dEchorate dataset
+and paper are Copyright (c) 2021 Diego Di Carlo, Pinchas Tandeitnik, Cedric
+Foy, Nancy Bertin, Antoine Deleforge and Sharon Gannot, distributed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/. No dEchorate audio files are
+redistributed. The dEchorate data is not licensed under the AGPL or the ABRAS
+commercial license.
+
+## Colorless-FDN initialization sets
+
+`crates/abras-core/tests/fixtures/modal_init_n4.bin` contains the 100
+initialization sets from the reference implementation accompanying Dal Santo,
+Prawda, Schlecht & Välimäki (DAFx 2023 / EURASIP J. Audio Speech Music Proc.
+2025). MIT License, Copyright (c) 2023 Gloria Dal Santo. The fixture
+provenance and SHA-256 are recorded in the adjacent `modal_init_n4.md`.
+
+## Omniphony / harletty bridge ABI
+
+`bridge_api` is a declaration-only AGPL-3.0-only mirror of the harletty /
+Omniphony bridge ABI (upstream `mgth/Omniphony`, GPL-3.0) at commit
+`353e135f`. It contains declarations only, with no upstream implementation
+text. `libharletty_*_bridge.so` plugins are GPL-3.0, are distributed
+separately by their upstream project, and are loaded at runtime; they are not
+part of ABRAS and are not covered by the ABRAS commercial license.
+
+## VST 3 SDK
+
+ABRAS ships a VST3 plugin shell built with the `vst3` crate 0.3.0
+(MIT OR Apache-2.0, coupler-rs/vst3-rs). That crate's generated
+`src/bindings.rs` derives from the VST 3 SDK's C++ headers, so the SDK's MIT
+notice is retained: the VST 3 SDK is MIT-licensed (Copyright (c) Steinberg
+Media Technologies GmbH), VSTGUI and mda files are BSD-like. No Steinberg
+SDK C++ code and no SDK download is bundled with ABRAS. "VST" is a trademark
+of Steinberg Media Technologies GmbH whose use is subject to Steinberg's
+trademark guidelines.
+
+## CLAP
+
+ABRAS ships a CLAP plugin shell built with the `clack-plugin` and
+`clack-extensions` crates 0.2.0 (MIT OR Apache-2.0). The CLAP specification
+and headers are MIT-licensed (Copyright (c) 2021 Alexandre BIQUE). No C
+source from CLAP is bundled.
+
+## Lean 4 / Mathlib
+
+The proofs are built with Lean 4 and Mathlib (Apache-2.0). They are build-time
+dependencies and are not vendored in this repository.
+
+## ffmpeg
+
+ABRAS invokes a separately installed `ffmpeg` executable as a child process
+and does not link ffmpeg libraries. ffmpeg is not distributed with ABRAS and
+keeps its own license (LGPL or GPL depending on the build).
+
+## NVIDIA CUDA Toolkit
+
+The CUDA Toolkit is not distributed with ABRAS. Users install it under
+NVIDIA's terms. See `LICENSE-EXCEPTION-CUDA-AND-PLUGINS.md`.
+
+## Rust dependencies
+
+Rust crates are consumed from crates.io and are not vendored in this
+repository; each crate's license text travels with its source. The GUI audio
+decoder uses symphonia 0.5.5 (MPL-2.0), and generational-arena 0.2.9 (MPL-2.0)
+is pulled in transitively by abi_stable. All other locked dependencies are
+permissive (MIT, Apache-2.0, BSD, Zlib, 0BSD, ISC or Unicode-3.0); no GPL-only
+library is linked. The Windows named-pipe transport uses interprocess 2.4.11
+(0BSD OR Apache-2.0); the Windows daemon uses windows/windows-core 0.62 and
+widestring 1 (MIT OR Apache-2.0).
+
+The GUI bundle includes four fonts through `epaint_default_fonts` 0.31.1:
+Hack (Hack licence, Copyright (c) 2018 Source Foundry Authors), Noto Emoji
+(SIL Open Font License 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), and
+emoji-icon-font (MIT, Copyright (c) 2014 John Slegers). The full font licence
+texts and the per-crate index of third-party licence obligations are in
+`docs/THIRD_PARTY_NOTICES.md`.
+
+## Android pose models
+
+`crates/abras-track-android/app/src/main/assets/models/` ships exactly one
+model: `face_detection_yunet_2026may.onnx` (229,738 bytes), the YuNet face
+detector, vendored under the MIT licence (`LICENSE-yunet` in the same
+directory, Copyright (c) 2020 Shiqi Yu; opencv_zoo / libfacedetection.train).
+The README in that directory pins the file's SHA-256. The HFHPE ViT-T
+head-pose code is MIT (Copyright (c) 2026 Katsuya Hyodo), but its weights are
+not redistributable and are not bundled: the student was initialized from
+DEIMv2 ImageNet weights (Apache-2.0) and the teacher is DINOv3 (DINOv3
+License); `scripts/fetch-android-models.sh` installs them into the directory
+for local builds only. The YuNet ONNX file is the only bundled model.
+
+## Runtime data
+
+Datasets, measurement caches and downloaded model files under the user's cache
+directories are not part of this repository and are not redistributed with
+ABRAS.
+
+## Names
+
+Dataset and product names in this notice are used nominatively to identify
+formats and data. No affiliation with, or endorsement by, the named projects
+or companies is implied.

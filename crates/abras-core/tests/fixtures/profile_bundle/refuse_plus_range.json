@@ -1,0 +1,7 @@
+{
+  "schema": "abras-profile/2",
+  "engine": {
+    "mode": "plus",
+    "plus_cfg": {"width": 9.9}
+  }
+}
