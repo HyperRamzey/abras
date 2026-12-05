@@ -450,6 +450,35 @@ magls_sabotage_leg!(
     "ABRAS_SABOTAGE_MAGLS_SOFA_GRID_UNIFORM"
 );
 
+magls_sabotage_leg!(
+    /// `ABRAS_SABOTAGE_MAGLS_NODE_DOT_UNCLAMPED=1`: feed `acos` the raw dot
+    /// product. A direction's self-dot can round above 1.0 (2 ulp at
+    /// azimuth -180 deg, elevation -87.5 deg), so a node coincident with a
+    /// measurement becomes `acos(1 + eps) = NaN`. Reds
+    /// `node_interpolation_weights_form_a_normalized_angle_partition`.
+    sabotage_node_dot_unclamped,
+    "ABRAS_SABOTAGE_MAGLS_NODE_DOT_UNCLAMPED"
+);
+
+magls_sabotage_leg!(
+    /// `ABRAS_SABOTAGE_MAGLS_NODE_FLOOR_ZERO=1`: drop the 1e-4 rad floor under
+    /// the inverse-square angle weight. A node exactly on a measured direction
+    /// then divides by zero: the weight is infinite and normalization turns
+    /// every weight into NaN. Reds
+    /// `node_interpolation_weights_form_a_normalized_angle_partition`.
+    sabotage_node_floor_zero,
+    "ABRAS_SABOTAGE_MAGLS_NODE_FLOOR_ZERO"
+);
+
+magls_sabotage_leg!(
+    /// `ABRAS_SABOTAGE_MAGLS_NODE_WEIGHTS_UNNORMALIZED=1`: skip the partition-
+    /// of-unity division, leaving inverse-square weights whose sum is ~1e8 for
+    /// a coincident direction instead of 1. Reds
+    /// `node_interpolation_weights_form_a_normalized_angle_partition`.
+    sabotage_node_weights_unnormalized,
+    "ABRAS_SABOTAGE_MAGLS_NODE_WEIGHTS_UNNORMALIZED"
+);
+
 /// Adaptive anchor bins used by the decoder builders (~60 anchors: 75 Hz below
 /// 1.5 kHz, 200 Hz below 5 kHz, 8 % above). Kept identical to the historical
 /// inline loop so the legacy path stays bit-exact; the production path uses
@@ -1849,12 +1878,21 @@ pub fn build_decoder(
     (dec_l, dec_r)
 }
 
-/// R3-4 sabotage: force the historical complex lerp in the production path.
+/// R3-4 sabotage: force the historical complex lerp. Form C (policy §1.3): the
+/// value selector exists in unit-test and `test-support` builds only;
+/// `late_bus_contract` must pass `--features test-support` to arm it.
+#[cfg(any(test, feature = "test-support"))]
 fn sabotage_complex_lerp() -> bool {
     matches!(
         std::env::var("ABRAS_SABOTAGE_MAGLS_INTERP").as_deref(),
         Ok("complex-lerp")
     )
+}
+
+/// Release twin: the shipped interpolator never takes the complex lerp.
+#[cfg(not(any(test, feature = "test-support")))]
+fn sabotage_complex_lerp() -> bool {
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -1864,12 +1902,22 @@ enum FirMode {
 }
 
 /// R3-4 sabotage: skip the FIR limit entirely, or taper the causal onset too.
+/// Form C (policy §1.3): the value selector exists in unit-test and
+/// `test-support` builds only; `late_bus_contract` must pass `--features
+/// test-support` to arm it.
+#[cfg(any(test, feature = "test-support"))]
 fn sabotage_fir_mode() -> Option<FirMode> {
     match std::env::var("ABRAS_SABOTAGE_LATE_BUS_FIR").as_deref() {
         Ok("off") => Some(FirMode::Off),
         Ok("symmetric") => Some(FirMode::Symmetric),
         _ => None,
     }
+}
+
+/// Release twin: the shipped FIR limit is never skipped or re-tapered.
+#[cfg(not(any(test, feature = "test-support")))]
+fn sabotage_fir_mode() -> Option<FirMode> {
+    None
 }
 
 /// Wrap a phase difference into `(-pi, pi]`.
@@ -2362,13 +2410,31 @@ fn measured_hrtf_spectra(set: &BinauralHrirSet) -> Result<MeasuredHrtfSpectra> {
 
 /// Inverse angular-distance-squared weights of the [`SOFA_NODE_NEIGHBOURS`]
 /// measured directions closest to `node_dir`.
+///
+/// The map is a normalized partition of unity: every weight is finite and
+/// positive, and the weights sum to 1. Three quantization guards make that hold
+/// on the f64 unit sphere, each with a sabotage leg that reds
+/// `node_interpolation_weights_form_a_normalized_angle_partition`:
+///
+/// - the dot product is clamped to `[-1, 1]` before `acos`, because a unit
+///   direction's self-dot can round above 1.0 and `acos` would return NaN;
+/// - the angular distance gets a 1e-4 rad floor before the inverse-square
+///   weight, so a node exactly on a measured direction divides by a finite
+///   number rather than zero;
+/// - the weights are divided by their sum, so the blend preserves a constant
+///   HRTF instead of scaling it by the raw inverse-square total.
 fn node_interpolation_weights(node_dir: [f64; 3], measured: &[[f64; 3]]) -> Vec<(usize, f64)> {
     let mut scored: Vec<(f64, usize)> = measured
         .iter()
         .enumerate()
         .map(|(i, d)| {
             let dot = node_dir[0] * d[0] + node_dir[1] * d[1] + node_dir[2] * d[2];
-            (dot.clamp(-1.0, 1.0).acos(), i)
+            let dot = if sabotage_node_dot_unclamped() {
+                dot
+            } else {
+                dot.clamp(-1.0, 1.0)
+            };
+            (dot.acos(), i)
         })
         .collect();
     scored.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2376,14 +2442,21 @@ fn node_interpolation_weights(node_dir: [f64; 3], measured: &[[f64; 3]]) -> Vec<
     if scored.is_empty() {
         return Vec::new();
     }
+    let floor = if sabotage_node_floor_zero() {
+        0.0
+    } else {
+        1e-4
+    };
     let mut weights: Vec<(usize, f64)> = scored
         .iter()
-        .map(|&(angle, i)| (i, 1.0 / (angle + 1e-4).powi(2)))
+        .map(|&(angle, i)| (i, 1.0 / (angle + floor).powi(2)))
         .collect();
-    let sum: f64 = weights.iter().map(|&(_, w)| w).sum();
-    if sum > 0.0 {
-        for (_, w) in &mut weights {
-            *w /= sum;
+    if !sabotage_node_weights_unnormalized() {
+        let sum: f64 = weights.iter().map(|&(_, w)| w).sum();
+        if sum > 0.0 {
+            for (_, w) in &mut weights {
+                *w /= sum;
+            }
         }
     }
     weights
@@ -4118,6 +4191,87 @@ mod tests {
         assert!(
             err.to_string().contains("uniform"),
             "the refusal must name the uniformity requirement, got {err}"
+        );
+    }
+
+    /// The angle-to-weight map is a normalized partition of unity. Hand-computed
+    /// fixture: a node exactly on measured direction A with a second measurement
+    /// 1e-3 rad away; the 1e-4 rad floor gives `w_A = 0.9918032786884088` and
+    /// `w_B = 0.008196721311591165`. `ABRAS_SABOTAGE_MAGLS_NODE_FLOOR_ZERO=1`
+    /// turns those into NaN, and `..._NODE_WEIGHTS_UNNORMALIZED=1` leaves a sum
+    /// of ~1e8 instead of 1. A node whose self-dot rounds above 1.0 exercises
+    /// the clamp: `ABRAS_SABOTAGE_MAGLS_NODE_DOT_UNCLAMPED=1` returns NaN.
+    #[test]
+    fn node_interpolation_weights_form_a_normalized_angle_partition() {
+        let delta = 1e-3_f64;
+        let measured = [[1.0, 0.0, 0.0], [delta.cos(), delta.sin(), 0.0]];
+        let weights = node_interpolation_weights([1.0, 0.0, 0.0], &measured);
+        assert_eq!(weights.len(), 2);
+        let weight_of = |index: usize| {
+            weights
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map(|&(_, w)| w)
+                .expect("every measured direction in the neighbour set is weighted")
+        };
+        assert!(
+            (weight_of(0) - 0.991_803_278_688_408_8).abs() < 1e-9,
+            "the floor-weighted exact node must dominate: {}",
+            weight_of(0)
+        );
+        assert!(
+            (weight_of(1) - 0.008_196_721_311_591_165).abs() < 1e-9,
+            "the 1e-3 rad neighbour weight must match the hand computation: {}",
+            weight_of(1)
+        );
+        let sum: f64 = weights.iter().map(|&(_, w)| w).sum();
+        assert!(
+            (sum - 1.0).abs() < 1e-12,
+            "the weights must be a partition of unity, got {sum}"
+        );
+
+        // A direction whose f64 self-dot rounds above 1.0: without the clamp,
+        // acos returns NaN and every weight with it.
+        let az = (-180.0_f64).to_radians();
+        let el = (-87.5_f64).to_radians();
+        let ce = el.cos();
+        let coincident = [ce * az.cos(), ce * az.sin(), el.sin()];
+        let self_dot = coincident[0] * coincident[0]
+            + coincident[1] * coincident[1]
+            + coincident[2] * coincident[2];
+        assert!(
+            self_dot > 1.0,
+            "premise: this direction's self-dot must round above 1.0, got {self_dot}"
+        );
+        let weights = node_interpolation_weights(coincident, &[coincident]);
+        assert_eq!(weights.len(), 1);
+        assert!(
+            weights[0].1.is_finite(),
+            "a coincident direction must not produce NaN weights"
+        );
+        assert!((weights[0].1 - 1.0).abs() < 1e-12);
+
+        // The neighbour cap is SOFA_NODE_NEIGHBOURS = 4, and an off-node
+        // direction still yields a normalized, strictly positive blend.
+        let measured = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ];
+        let inv = 1.0 / 3.0_f64.sqrt();
+        let weights = node_interpolation_weights([inv, inv, inv], &measured);
+        assert_eq!(weights.len(), SOFA_NODE_NEIGHBOURS);
+        let sum: f64 = weights.iter().map(|&(_, w)| w).sum();
+        assert!(
+            (sum - 1.0).abs() < 1e-12,
+            "off-node weights must sum to 1: {sum}"
+        );
+        assert!(
+            weights.iter().all(|&(_, w)| w.is_finite() && w > 0.0),
+            "off-node weights must stay finite and positive: {weights:?}"
         );
     }
 }

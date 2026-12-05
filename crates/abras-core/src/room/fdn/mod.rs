@@ -27,7 +27,7 @@
 //! type carries per-sample streaming state or a `tick`. A realtime,
 //! parameter-varying late tail is driven by `ScatteringFdn::tick` (`room.rs`)
 //! or by convolving a pre-rendered IR (NUPOLA); see
-//! `docs/handoffs/rt-room-design-2026-11-29.md` §3.2 and gap 6.
+//! `docs/design/rt-room-design-2026-11-29.md` §3.2 and gap 6.
 
 pub mod diff;
 pub mod gfdn;

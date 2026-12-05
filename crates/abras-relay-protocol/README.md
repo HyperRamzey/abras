@@ -12,8 +12,9 @@ The shipped relay path is `abras-relay-plugin` (`ShellCore` and `src/worker.rs`)
 - One-way audio, host → daemon. The worker opens the control plane, sends `relay_hello`,
   subscribes to meters/stats and fetches `list_sources`, then opens the PCM plane with
   `pcm_open`. Once the open reply is accepted it reports `Live` and streams `ABR1` audio
-  frames plus keepalives; there is no `Priming` state, no wet return, and the shipped
-  worker sends no kind=1 flush frame.
+  frames plus keepalives; there is no `Priming` state and no wet return. The shipped
+  worker sends a kind=1 flush frame when the host seeks or stops, dropping the queued
+  tail before re-basing the daemon timeline.
 - The host output is its own dry mix, delayed by the reply's `pdc_frames`
   (`pdc_frames = pre_roll_frames + latency_samples`; a reply that disagrees is refused as
   a protocol error).
@@ -35,7 +36,7 @@ Deviations from the plan text as written:
   families and `grep -rn ABRAS_SABOTAGE crates/abras-relay-protocol/src` is the
   authoritative set.
 
-The contract is `docs/handoffs/windows-relay-design-2026-12-02.md` (cited below as
+The contract is `docs/design/windows-relay-design-2026-12-02.md` (cited below as
 **contract**); this document records how M2 designed the client half of it and which
 parts of M1 it extends.
 
@@ -219,8 +220,9 @@ trait have no references outside `src/client.rs` (grep). What the worker does:
   `meter_subscribe` → `list_sources` → connect PCM → `pcm_open`. `set_room`/`set_head`
   are sent from the parameter path and applied before the next `pcm_open`.
 - Audio is one-way, host → daemon: `send_interleaved` splits blocks into `ABR1` audio
-  frames. The daemon sends no wet audio back, and the worker sends no kind=1 flush frame
-  (`abras-relay-plugin` has no flush call site).
+  frames. The daemon sends no wet audio back. The worker does send a kind=1 flush frame
+  on host seek/stop (`send_flush`, in band with the audio): the daemon drops its queued
+  tail and re-bases the timeline. The pre-fix shell had no flush call site.
 - `Status` is `Disconnected → Connecting → Live`, with `Busy` while another instance owns
   the session and `Error` for a named refusal such as `rate_unsupported`. There is no
   `Priming` state: `Live` is reported as soon as the open reply is accepted.
@@ -231,8 +233,10 @@ trait have no references outside `src/client.rs` (grep). What the worker does:
   `KEEPALIVE_INTERVAL` (5 s).
 - Reconnect: `next_backoff` doubles `retry_initial` (250 ms) up to `retry_max` (2 s);
   `busy_retry` (2 s) paces retries while the session is busy.
-- Liveness is control-plane read/write errors and EOF plus PCM write errors; the worker
-  has no periodic stats-silence watchdog.
+- Liveness is control-plane read/write errors and EOF, PCM write errors, and a
+  stats-silence watchdog: a Live session with no `relay_stats` event for 1 s is torn
+  down and reported `Disconnected` (`STATS_SILENCE`; sabotage
+  `ABRAS_SABOTAGE_PLUGIN_STALE` skips the rule).
 
 **Reference implementation.** The rest of this section is the contract's full-duplex
 variant, kept as design record and tests; it is not wired into a shell. The planned

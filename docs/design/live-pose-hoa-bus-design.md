@@ -5,7 +5,7 @@ CPU hop model) and re-measured on the `[ear][ch][hoa][part][bin]` ingest order. 
 `LateFieldPlan` extraction verified bit-identical at ZERO with a passing sabotage check;
 the decoder-contract rotation cross-check is measured (max relative L2 5.374e-16 at a
 nonzero pose). Stages 2-4 not started. No bus code and no commits.
-Gate reference: `docs/handoffs/roadmap-temp-2026-11-28.md` Wave 1.5:
+Gate reference: the 2026-11-28 working record, Wave 1.5:
 "NUPOLA measured rotation-to-sound < 10-15 ms with non-uniform partitions;
 head-tracked HOA room rotation driven by `tracking::RotationPlan`; BEM room and
 1 ms pre-delay intact; CPU/CUDA parity; sabotage test per new invariant."

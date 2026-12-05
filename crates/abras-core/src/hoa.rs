@@ -481,6 +481,30 @@ fn hoa_rotate_gate_sabotage() -> bool {
     false
 }
 
+/// `ABRAS_SABOTAGE_HOA_ROTATE_CPU_ONLY=1`: take the CPU body at every hop
+/// length, so the rotation parity tests' `"hoa-rotate"` GPU-stage assertion
+/// goes red. Test-only: the shipped library compiles the literal `false`.
+#[cfg(all(test, feature = "cuda"))]
+fn hoa_rotate_cpu_only_sabotage() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        matches!(
+            std::env::var("ABRAS_SABOTAGE_HOA_ROTATE_CPU_ONLY")
+                .ok()
+                .as_deref(),
+            Some("1") | Some("true")
+        )
+    })
+}
+
+/// `#[cfg(all(feature = "cuda", not(test)))]` twin of
+/// [`hoa_rotate_cpu_only_sabotage`]: always off in the shipped library.
+#[cfg(all(feature = "cuda", not(test)))]
+#[inline]
+fn hoa_rotate_cpu_only_sabotage() -> bool {
+    false
+}
+
 /// Fail loudly when a device result is shorter (or longer) than the buffer its
 /// caller would fill: a `zip`/`chunks_exact` copy silently truncates, leaving
 /// trailing frames unrotated or undecoded while the dispatch still reports
@@ -507,6 +531,10 @@ fn assert_device_flat_len(stage: &str, got: usize, want: usize) {
 #[cfg(feature = "cuda")]
 fn try_run_hoa_rotate_hop_gpu(rot: &HoARotation, hop: &mut [[f64; HOA_CH]]) -> bool {
     if hop.is_empty() {
+        return false;
+    }
+    if hoa_rotate_cpu_only_sabotage() {
+        crate::cuda_report::record_cpu_fallback("hoa-rotate", "sabotage: CPU-only leg");
         return false;
     }
     if hop.len() < HOA_ROTATE_GPU_MIN_FRAMES && !hoa_rotate_gate_sabotage() {
@@ -1869,7 +1897,8 @@ mod rotation_gpu_parity {
     /// for bit on every frame and coefficient: same per-order-block terms, same
     /// ascending accumulation, same non-contracted IEEE arithmetic.
     /// `ABRAS_SABOTAGE_HOA_ROT_TERMS=1` drops the order-7 block and turns this
-    /// red.
+    /// red; `ABRAS_SABOTAGE_HOA_ROTATE_CPU_ONLY=1` closes the device branch and
+    /// reds the dispatch assertion.
     #[test]
     fn hoa_rotation_gpu_is_bit_identical_to_the_cpu_reference() {
         let Some(_rt) =
@@ -1887,16 +1916,15 @@ mod rotation_gpu_parity {
             .map(|_| std::array::from_fn(|_| next_f64(&mut state)))
             .collect();
         let original = hop.clone();
+        let before = crate::cuda_report::stage_counts("hoa-rotate");
         rot.apply_hop(&mut hop);
-
-        let summary = crate::cuda_report::summary();
+        let after = crate::cuda_report::stage_counts("hoa-rotate");
         assert!(
-            summary
-                .lines
-                .iter()
-                .any(|line| line.starts_with("stage hoa-rotate: GPU")),
-            "cuda_report must record the HOA rotation GPU stage, got {:?}",
-            summary.lines
+            after.0 > before.0,
+            "apply_hop did not dispatch the GPU at the measured gate ({frames} frames; \
+             hoa-rotate GPU calls {} -> {})",
+            before.0,
+            after.0
         );
 
         for (f, (frame, &src)) in hop.iter().zip(original.iter()).enumerate() {
@@ -1914,6 +1942,80 @@ mod rotation_gpu_parity {
     /// Serializes the tests that assert on the process-global
     /// [`crate::cuda_report`] stage counters (cargo runs them concurrently).
     static STAGE_COUNT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Ordered key for ULP distance: sign-magnitude bits mapped onto a
+    /// monotonic integer, so adjacent floats are one apart across zero.
+    fn ordered(bits: u64) -> i64 {
+        let v = bits as i64;
+        if v < 0 { i64::MIN.wrapping_sub(v) } else { v }
+    }
+
+    fn ulp_distance(a: f64, b: f64) -> u64 {
+        ordered(a.to_bits()).abs_diff(ordered(b.to_bits()))
+    }
+
+    /// Device vs CPU rotation of one fixed plane-wave SH vector repeated to the
+    /// measured gate: bit-identical, with the measured deviation reported
+    /// (0 differing samples, max |Δ| 0, max 0 ULP when clean).
+    ///
+    /// Red legs: `ABRAS_SABOTAGE_HOA_ROTATE_CPU_ONLY=1` closes the device
+    /// branch, so the `"hoa-rotate"` counter does not move and the dispatch
+    /// assertion fails; `ABRAS_SABOTAGE_HOA_ROT_TERMS=1` drops the order-7
+    /// block on the device and the bit comparison fails with the deviation
+    /// printed in the panic message.
+    #[test]
+    fn hoa_rotation_of_a_fixed_plane_wave_is_bit_identical() {
+        let Some(_rt) =
+            shared_cuda_runtime_or_skip("hoa_rotation_of_a_fixed_plane_wave_is_bit_identical")
+        else {
+            return;
+        };
+        let _guard = STAGE_COUNT_LOCK.lock().expect("stage-count lock");
+        let rot = HoARotation::from_yaw_pitch_roll(0.71, -0.33, 0.19);
+        // One fixed plane-wave direction as an order-7 SH vector, repeated to
+        // the measured gate so the production dispatch takes the device path.
+        let dir_sh = eval_sh_order7(0.9, 0.3);
+        let frames = HOA_ROTATE_GPU_MIN_FRAMES;
+        let mut hop = vec![dir_sh; frames];
+        let original = hop.clone();
+        let before = crate::cuda_report::stage_counts("hoa-rotate");
+        rot.apply_hop(&mut hop);
+        let after = crate::cuda_report::stage_counts("hoa-rotate");
+        assert!(
+            after.0 > before.0,
+            "a {frames}-frame fixed-SH hop did not dispatch the GPU (hoa-rotate GPU \
+             calls {} -> {})",
+            before.0,
+            after.0
+        );
+
+        let mut differing = 0usize;
+        let mut max_abs = 0.0_f64;
+        let mut max_ulp = 0u64;
+        for (f, (frame, &src)) in hop.iter().zip(original.iter()).enumerate() {
+            let want = rot.apply(&src);
+            for (c, (gpu, cpu)) in frame.iter().zip(want.iter()).enumerate() {
+                if gpu.to_bits() != cpu.to_bits() {
+                    differing += 1;
+                }
+                let abs = (gpu - cpu).abs();
+                max_abs = max_abs.max(abs);
+                max_ulp = max_ulp.max(ulp_distance(*gpu, *cpu));
+                assert_eq!(
+                    gpu.to_bits(),
+                    cpu.to_bits(),
+                    "fixed SH frame {f} ACN {c}: gpu {gpu:e} != cpu {cpu:e} \
+                     (|Δ| {abs:e}, {} ULP)",
+                    ulp_distance(*gpu, *cpu)
+                );
+            }
+        }
+        assert_eq!(differing, 0, "fixed plane-wave rotation is not bit-exact");
+        eprintln!(
+            "hoa-rotate fixed plane wave: {frames} frames x {HOA_CH} ACN, \
+             {differing} bit differences, max |Δ| {max_abs:e}, max {max_ulp} ULP"
+        );
+    }
 
     /// The measured frame gate is load-bearing: a hop below
     /// [`HOA_ROTATE_GPU_MIN_FRAMES`] must keep the CPU body (the device path is

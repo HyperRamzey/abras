@@ -60,7 +60,9 @@ use serde_json::{Value, json};
 use std::f64::consts::PI;
 
 /// `true` only for an explicit `1`/`true`, so an all-zero sabotage matrix
-/// measures the shipped path. This leg lives in the verification binary only.
+/// measures the shipped path. Form C (policy §1.3): the leg exists in unit-test
+/// and `test-support` builds of the verification binary; the shipped twin is `false`.
+#[cfg(any(test, feature = "test-support"))]
 fn mastering_gate_sabotage() -> bool {
     matches!(
         std::env::var("ABRAS_SABOTAGE_MASTERING_GATE")
@@ -68,6 +70,12 @@ fn mastering_gate_sabotage() -> bool {
             .as_deref(),
         Some("1") | Some("true")
     )
+}
+
+/// Release twin: the shipped verifier never swaps the expectation.
+#[cfg(not(any(test, feature = "test-support")))]
+fn mastering_gate_sabotage() -> bool {
+    false
 }
 
 /// `true` only for an explicit `1`/`true`. Swaps the LRA gate fixture's

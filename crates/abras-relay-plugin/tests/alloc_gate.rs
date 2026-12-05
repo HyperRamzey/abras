@@ -4,6 +4,9 @@
 //! Sabotage: `ABRAS_SABOTAGE_PLUGIN_ALLOC=1` allocates one `Vec` per block, so
 //! the gate reports 10,000 allocations and this test goes red.
 
+// The mock relay is a Unix-socket server, so this target is Unix-only.
+#![cfg(unix)]
+
 mod common;
 
 use std::time::Duration;

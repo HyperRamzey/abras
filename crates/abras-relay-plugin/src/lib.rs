@@ -658,12 +658,18 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(params: ParamState, ring_capacity: usize, meter_floor: f64) -> Self {
+    fn new(
+        params: ParamState,
+        ring_capacity: usize,
+        meter_floor: f64,
+        session_filter: bool,
+    ) -> Self {
         Self {
             status: AtomicU8::new(Status::Disconnected as u8),
             error: Mutex::new(None),
             latency: AtomicU32::new(0),
             meter_floor,
+            session_filter,
             rates: Mutex::new(Vec::new()),
             session: SessionShared::default(),
             stats: StatsShared::default(),
@@ -766,7 +772,12 @@ impl ShellCore {
     pub fn new(config: ShellConfig) -> Self {
         let sabotage = Sabotage::from_env();
         let meter_floor = meter_floor_db(sabotage);
-        let shared = Arc::new(Shared::new(ParamState::default(), 1024, meter_floor));
+        let shared = Arc::new(Shared::new(
+            ParamState::default(),
+            1024,
+            meter_floor,
+            sabotage.session_filter,
+        ));
         Self {
             config,
             shared,
@@ -804,7 +815,12 @@ impl ShellCore {
             .max(max_frames.saturating_mul(2))
             .max(1024) as usize;
         let params = self.shared.params.copy();
-        let shared = Shared::new(params, ring_capacity, meter_floor_db(self.sabotage));
+        let shared = Shared::new(
+            params,
+            ring_capacity,
+            meter_floor_db(self.sabotage),
+            self.sabotage.session_filter,
+        );
         shared.set_status(Status::Connecting, None);
         let ramp_frames = (u64::from(rate) * u64::from(LATENCY_RAMP_MS) / 1000).max(1) as u32;
         let delay_capacity = delay_capacity_frames(rate);
@@ -833,50 +849,50 @@ impl ShellCore {
                             worker::SUBSCRIBE_REFUSED,
                         )
                     } else {
-                    let applied = worker::apply_initial_params(
-                        &mut control,
-                        &shared,
-                        Instant::now() + self.config.io_timeout,
-                        self.sabotage,
-                    );
-                    match Pcm::open(&self.config, rate, max_frames, deadline, self.sabotage) {
-                        Ok((pcm, reply)) => {
-                            shared.session.store(&reply);
-                            shared.latency.store(reply.pdc_frames, Ordering::Release);
-                            self.delay.reset_to(reply.pdc_frames);
-                            shared.set_status(Status::Live, None);
-                            let report = SessionReport {
-                                status: Status::Live,
-                                rate: reply.rate,
-                                latency_frames: reply.pdc_frames,
-                                pre_roll_frames: reply.pre_roll_frames,
-                                queue_frames: reply.queue_frames,
-                                quantum: reply.quantum,
-                                session_id: reply.session_id,
-                                message: None,
-                            };
-                            start = Some((control, Some((pcm, reply)), applied));
-                            report
+                        let applied = worker::apply_initial_params(
+                            &mut control,
+                            &shared,
+                            Instant::now() + self.config.io_timeout,
+                            self.sabotage,
+                        );
+                        match Pcm::open(&self.config, rate, max_frames, deadline, self.sabotage) {
+                            Ok((pcm, reply)) => {
+                                shared.session.store(&reply);
+                                shared.latency.store(reply.pdc_frames, Ordering::Release);
+                                self.delay.reset_to(reply.pdc_frames);
+                                shared.set_status(Status::Live, None);
+                                let report = SessionReport {
+                                    status: Status::Live,
+                                    rate: reply.rate,
+                                    latency_frames: reply.pdc_frames,
+                                    pre_roll_frames: reply.pre_roll_frames,
+                                    queue_frames: reply.queue_frames,
+                                    quantum: reply.quantum,
+                                    session_id: reply.session_id,
+                                    message: None,
+                                };
+                                start = Some((control, Some((pcm, reply)), applied));
+                                report
+                            }
+                            Err(OpenFailure::Busy { message }) => {
+                                shared.set_status(Status::Busy, Some(message.clone()));
+                                start = Some((control, None, applied));
+                                SessionReport::disconnected(rate, Status::Busy, message)
+                            }
+                            Err(failure) => {
+                                let status = if matches!(
+                                    failure.code(),
+                                    Some(ErrorCode::RateUnsupported | ErrorCode::ProtocolError)
+                                ) {
+                                    Status::Error
+                                } else {
+                                    Status::Disconnected
+                                };
+                                shared.set_status(status, Some(failure.message().to_string()));
+                                start = Some((control, None, applied));
+                                SessionReport::disconnected(rate, status, failure.message())
+                            }
                         }
-                        Err(OpenFailure::Busy { message }) => {
-                            shared.set_status(Status::Busy, Some(message.clone()));
-                            start = Some((control, None, applied));
-                            SessionReport::disconnected(rate, Status::Busy, message)
-                        }
-                        Err(failure) => {
-                            let status = if matches!(
-                                failure.code(),
-                                Some(ErrorCode::RateUnsupported | ErrorCode::ProtocolError)
-                            ) {
-                                Status::Error
-                            } else {
-                                Status::Disconnected
-                            };
-                            shared.set_status(status, Some(failure.message().to_string()));
-                            start = Some((control, None, applied));
-                            SessionReport::disconnected(rate, status, failure.message())
-                        }
-                    }
                     }
                 }
                 Ok(false) => {

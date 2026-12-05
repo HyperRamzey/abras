@@ -19,7 +19,7 @@ differ, the code is authoritative. Deviations from the design text as written:
   not change.
 
 The wire contract is `crates/abras-relay-protocol/README.md` and
-`docs/handoffs/windows-relay-design-2026-12-02.md`; this document says how the shared
+`docs/design/windows-relay-design-2026-12-02.md`; this document says how the shared
 plugin core consumes that wire and what the shells may rely on.
 
 ## 0. Boundary: what the core owns and what the shells own
@@ -203,8 +203,10 @@ on the configured backoff and comes back `Live` without changing the reported la
   max_frames`. The reply's rate must match the host rate; `pdc_frames` drives both the
   report and the delay line.
 - **Audio:** ABR1 28-byte little-endian header, audio frames chunked at ≤ 8192 frames,
-  keepalive every 5 s when no audio flows. The core never sends `flush`: the daemon owns
-  the timeline. The preallocated ring drops the newest block when full and reports the
+  keepalive every 5 s when no audio flows. A host seek/stop sends one kind=1 `flush`
+  (`ShellCore::flush` → `send_flush`), which makes the daemon drop its queued tail and
+  re-base the timeline; otherwise the daemon owns it. The preallocated ring drops the
+  newest block when full and reports the
   cumulative count through `ProcessReport::dropped_total`; the daemon's own queue target
   is visible through `stats()`/`queue_depth()`.
 - **Selectors:** `set_room`/`set_head` are applied **before** `pcm_open` (the daemon
@@ -284,8 +286,9 @@ only the output directory differs.
 - **Latency is fixed per activation.** A daemon PDC change requires reactivation; the
   core never rewrites the reported latency while active.
 - **No sample-accurate transport.** The wire has audio/flush/keepalive frames and a
-  session position, but no host playhead/tempo/seek command. The core sends neither
-  flush nor transport and must not be presented as a transport-aware processor.
+  session position, but no host playhead/tempo/seek command. The core sends a kind=1
+  flush on host seek/stop but no transport, and must not be presented as a
+  transport-aware processor.
 - **No editor/GUI.** `stats()`, `meters()`, `status()` and `sources()` are the data an
   editor needs; drawing is the shell's job.
 - **No offline render path.** `open_session` connects to a real daemon; with none

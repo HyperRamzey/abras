@@ -354,8 +354,8 @@ and a unit left by an earlier daemon-enabled install (their `.bak` files are kep
   edge and `k*h`) or refuses with the typed `BemMeshRefusal::MeasuredHeadUnderResolved`;
   `--no-mesh-refine` requests the refusal
   (`crates/abras-verify/src/bin/validate_hrtf/main.rs:150-152`, refusal at `:854-861`). The render
-  head path calls the same gate at its highest decoder frequency (`plus.rs:3487`;
-  test `bem_head_decoder_refuses_under_resolved_measured_head`, `plus.rs:13539`), so a
+  head path calls the same gate at its highest decoder frequency (`plus.rs:3531`;
+  test `bem_head_decoder_refuses_under_resolved_measured_head`, `plus.rs:13596`), so a
   `--head-mesh` render refuses an under-resolved measured head instead of sampling it;
   the scan lane's Stage 4 remeshes to lambda/6, which is strictly stronger
   (`scan.rs:1858`).
@@ -452,15 +452,18 @@ and a unit left by an earlier daemon-enabled install (their `.bak` files are kep
   `EyringDesign` presets declare a per-band curve computed from their design material
   table; the late field's decay rate follows that curve (ray tracing keeps direction,
   onset and level) and the IR window is sized from the slowest declared band, so the
-  Schroeder T30 is not truncated. In the production 17-feed late field all 52 declared
-  (preset, octave-band) rows measure inside the ISO 3382-1 ±5 % JND (0.990–1.007×;
-  `crates/abras-core/tests/room_presets_band_response.rs`,
-  `declared_band_t30_is_within_the_iso_jnd`). The curves remain design fits, not measured
+  Schroeder T30 is not truncated. The contract gate
+  `declared_band_t30_is_within_the_iso_jnd`
+  (`crates/abras-core/tests/room_presets_band_response.rs`) passes 52/52 rows inside
+  the ISO 3382-1 ±5 % JND in its preview single-feed run (0.974–1.016×); the
+  production 17-feed run over the same 52 EyringDesign rows measures 0.990–1.007×
+  (`all_tier_a_presets_measured_against_marketed_bands`, `declarative-prod-all.log`).
+  The curves remain design fits, not measured
   hall curves. The three `MidBandOnly` presets declare only a mid target and keep the
   ray-traced decay (summed 17-feed EDC RT60: Control Room 0.276 s, Theater 0.408 s,
   Wigmore 2.948 s against 0.25 / 0.42 / 1.50 s; Wigmore is a tracked
   limitation). A
-  declared band slower than 2.7 s at 48 kHz would exceed the `MAX_N_IR_LONG` window; no
+  declared band slower than 2.73 s at 48 kHz would exceed the `MAX_N_IR_LONG` window; no
   current preset does (slowest: Musikverein 250 Hz, 2.405 s).
 
 ## References

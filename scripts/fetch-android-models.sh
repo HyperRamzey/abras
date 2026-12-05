@@ -100,7 +100,10 @@ verify() { # path expected-sha label
 download() { # url dest label max-seconds
     local url=$1 dest=$2 label=$3 max_seconds=$4
     printf 'FETCH   %s <- %s\n' "$label" "$url"
+    # Restrict both the initial URL and every redirect to HTTPS: the pins below cover the
+    # bytes, not the transport, so a redirect to plain HTTP (or another scheme) must abort.
     curl --fail --silent --show-error --location \
+        --proto '=https' --proto-redir '=https' \
         --retry 3 --retry-delay 2 --connect-timeout 20 --max-time "$max_seconds" \
         --output "$dest" "$url"
 }
@@ -108,7 +111,11 @@ download() { # url dest label max-seconds
 failures=0
 note_failure() { failures=$((failures + 1)); }
 
-mkdir -p "$MODELS_DIR"
+# --check is read-only: a read-only checkout (no models dir yet) must report MISSING and
+# exit 2, not fail with an EACCES from creating the destination directory.
+if [[ $MODE != check ]]; then
+    mkdir -p "$MODELS_DIR"
+fi
 
 # ---------------------------------------------------------------- YuNet (MIT)
 yunet_path=$MODELS_DIR/$YUNET_NAME

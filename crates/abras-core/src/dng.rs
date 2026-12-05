@@ -1043,15 +1043,22 @@ fn sabotage_flag_enabled(value: Option<&str>) -> bool {
 
 /// `ABRAS_SABOTAGE_EXIF_ORIENT=1|true` treats every EXIF Orientation as identity.
 ///
-/// Read once per process: the predicate is consulted by every intrinsics query and still
+/// Form C (policy §1.3): the predicate is consulted by every intrinsics query and still
 /// decode, and the documented sabotage run is `ABRAS_SABOTAGE_EXIF_ORIENT=1 cargo test -p
-/// abras-cli`, where this crate is compiled as a normal dependency (not `cfg(test)`), so the
-/// leg cannot be compiled out.
+/// abras-cli --features test-support`, where this crate is compiled as a normal dependency
+/// (not `cfg(test)`). The shipped twin is `false`; read once per process.
+#[cfg(any(test, feature = "test-support"))]
 fn exif_orient_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
         sabotage_flag_enabled(std::env::var("ABRAS_SABOTAGE_EXIF_ORIENT").ok().as_deref())
     })
+}
+
+/// Release twin: the shipped decoder always honours EXIF orientation.
+#[cfg(not(any(test, feature = "test-support")))]
+fn exif_orient_sabotage() -> bool {
+    false
 }
 
 /// Define one test-only `ABRAS_SABOTAGE_*` leg: a cached predicate for `cfg(test)` builds plus
@@ -4892,6 +4899,144 @@ mod tests {
             verify_burst_gates(&bad_width, &refs).is_err(),
             "a 63-px RAW10 frame cannot be packed four pixels per five bytes"
         );
+    }
+
+    /// Minimal sidecar that passes every burst gate: three distinct 8x4 RAW10 frames at
+    /// 40 ms spacing, a 500 Hz IMU strictly bracketing the burst, and two OIS samples per
+    /// frame with non-zero variance.
+    fn burst_gate_fixture() -> (BurstMetaSidecar, Vec<Vec<u8>>) {
+        let (w, h) = (8usize, 4usize);
+        let stride = (w / 4) * 5;
+        let mut blobs = Vec::new();
+        let mut frames = Vec::new();
+        for f in 0..3usize {
+            let px: Vec<u16> = (0..w * h).map(|i| (200 + i + f * 11) as u16).collect();
+            blobs.push(pack_mipi_raw10(&px, w, h, stride));
+            let t0 = 1_000_000_000i64 + (f as i64) * 40_000_000;
+            frames.push(BurstFrameMeta {
+                frame_index: f,
+                file_name: format!("frame_{f}.raw10"),
+                byte_length: stride * h,
+                row_stride: stride,
+                width: w,
+                height: h,
+                sensor_timestamp_ns: t0,
+                sensor_exposure_time_ns: 4_000_000,
+                sensor_sensitivity_iso: 100,
+                sensor_rolling_shutter_skew_ns: 36_000_000,
+                lens_focus_distance_diopters: 4.5,
+                ois_samples: vec![
+                    OisSample {
+                        t_ns: t0 + 5_000_000,
+                        dx_px: 0.002 * ((f + 1) as f64),
+                        dy_px: 0.001,
+                    },
+                    OisSample {
+                        t_ns: t0 + 25_000_000,
+                        dx_px: 0.002 * ((f + 4) as f64),
+                        dy_px: 0.002,
+                    },
+                ],
+            });
+        }
+        let mut imu_gyro = Vec::new();
+        let mut imu_accel = Vec::new();
+        for k in 0..200i64 {
+            let t = 950_000_000i64 + k * 2_000_000;
+            imu_gyro.push(ImuGyroSample {
+                t_ns: t,
+                wx: 0.05 * ((k as f64) * 0.1).sin(),
+                wy: -0.03 * ((k as f64) * 0.13).cos(),
+                wz: 0.01,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            });
+            imu_accel.push(ImuAccelSample {
+                t_ns: t,
+                ax: 0.0,
+                ay: 0.0,
+                az: 9.81,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            });
+        }
+        let meta = BurstMetaSidecar {
+            cfa: "GBRG".into(),
+            black_level: 64.0,
+            white_level: 1023.0,
+            sensor_info_timestamp_source: 1,
+            lens_intrinsic_calibration: [6000.0, 6000.0, 4080.0, 3060.0, 0.0],
+            frames,
+            imu_gyro_uncal: imu_gyro,
+            imu_accel_uncal: imu_accel,
+        };
+        (meta, blobs)
+    }
+
+    /// The frame timestamps define the per-frame preintegration windows. An out-of-order
+    /// sidecar currently passes the gate (start/end and IMU min/max are unchanged), after
+    /// which the misordered frame is integrated over a window that ends too early. The gate
+    /// must refuse the sidecar instead.
+    #[test]
+    fn burst_gate_refuses_non_monotonic_frame_timestamps() {
+        let (meta, blobs) = burst_gate_fixture();
+        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+        let rep = verify_burst_gates(&meta, &refs).expect("baseline fixture must pass");
+        assert!(
+            rep.clock_bracket_ok,
+            "baseline fixture must pass Clock-Bracket"
+        );
+        let mut bad = meta.clone();
+        bad.frames[1].sensor_timestamp_ns = bad.frames[2].sensor_timestamp_ns + 1;
+        let err = verify_burst_gates(&bad, &refs)
+            .expect_err("out-of-order frame timestamps must be refused, not integrated");
+        println!("non-monotonic frames refused: {err}");
+    }
+
+    /// `sample_accel_nearest` and the OIS interpolation use `partition_point`, which requires
+    /// non-decreasing timestamps. An unsorted gyro, accelerometer or per-frame OIS array
+    /// currently passes the gate and silently selects the wrong bracket. The gate must refuse
+    /// each unsorted stream.
+    #[test]
+    fn burst_gate_refuses_unsorted_imu_and_ois_samples() {
+        let (meta, blobs) = burst_gate_fixture();
+        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+        let mut bad = meta.clone();
+        bad.imu_gyro_uncal.swap(50, 51);
+        let err = verify_burst_gates(&bad, &refs)
+            .expect_err("unsorted gyro samples must be refused, not searched with partition_point");
+        println!("unsorted gyro refused: {err}");
+        let mut bad = meta.clone();
+        bad.imu_accel_uncal.swap(50, 51);
+        assert!(
+            verify_burst_gates(&bad, &refs).is_err(),
+            "unsorted accelerometer samples must be refused"
+        );
+        let mut bad = meta.clone();
+        bad.frames[0].ois_samples.swap(0, 1);
+        assert!(
+            verify_burst_gates(&bad, &refs).is_err(),
+            "unsorted OIS samples must be refused"
+        );
+    }
+
+    /// The Clock-Bracket end is `timestamp + rolling_shutter_skew`. At the i64 boundary that
+    /// addition currently panics in debug (and wraps in release, where the wrapped negative
+    /// end can make the bracket test vacuously true). The gate must refuse the sidecar.
+    #[test]
+    fn burst_gate_refuses_timestamp_overflow() {
+        let (meta, blobs) = burst_gate_fixture();
+        let refs: Vec<&[u8]> = blobs.iter().map(|b| b.as_slice()).collect();
+        let mut bad = meta.clone();
+        bad.frames
+            .last_mut()
+            .expect("fixture has frames")
+            .sensor_timestamp_ns = i64::MAX;
+        let err = verify_burst_gates(&bad, &refs)
+            .expect_err("timestamp + rolling-shutter skew overflow must be refused, not wrapped");
+        println!("timestamp overflow refused: {err}");
     }
 
     #[test]

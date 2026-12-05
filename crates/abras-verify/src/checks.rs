@@ -5365,10 +5365,10 @@ fn mastering_stage_gpu_parity_checks(rt: &abras_cuda::AbrasCudaRuntime) -> Vec<C
 /// sabotage negative control, and live GPU-vs-CPU parity
 /// verification for every production kernel when a physical NVIDIA GPU is present.
 ///
-/// `require_cuda` (set by `--require-cuda`, by `--require-all` in every build, or by
-/// `ABRAS_REQUIRE_CUDA_TESTS`) makes a missing toolkit, a missing live GPU, or a
-/// default-features build a FAIL instead of an informational note. A release gate
-/// should not stay green on a host that never compiled or ran a kernel.
+/// `require_cuda` (set by `--require-cuda`, by `--require-all` when this binary was
+/// built with `--features cuda`, or by `ABRAS_REQUIRE_CUDA_TESTS`) makes a missing toolkit
+/// or missing live GPU a FAIL instead of an informational note. A CUDA-enabled release
+/// gate should not stay green on a host that never compiled or ran a kernel.
 pub fn cuda(require_cuda: bool) -> Vec<Check> {
     let mut out = Vec::new();
     #[cfg(feature = "cuda")]
@@ -6641,13 +6641,27 @@ fn coloration_gate(sabotage: bool) -> Check {
     )
 }
 
-/// Run the H5 coloration gate. `ABRAS_SABOTAGE_COLORATION=1|true` turns it red.
+/// Run the H5 coloration gate. `ABRAS_SABOTAGE_COLORATION=1|true` turns it red in
+/// unit-test and `--features test-support` builds; the shipped verifier always runs
+/// the unsabotaged gate (form C, policy §1.3).
 pub fn coloration() -> Vec<Check> {
-    let sabotage = matches!(
+    let sabotage = coloration_sabotage();
+    vec![coloration_gate(sabotage)]
+}
+
+/// Form C reader for [`coloration`].
+#[cfg(any(test, feature = "test-support"))]
+fn coloration_sabotage() -> bool {
+    matches!(
         std::env::var("ABRAS_SABOTAGE_COLORATION").as_deref(),
         Ok("1") | Ok("true")
-    );
-    vec![coloration_gate(sabotage)]
+    )
+}
+
+/// Release twin: no environment variable weakens the shipped verifier.
+#[cfg(not(any(test, feature = "test-support")))]
+fn coloration_sabotage() -> bool {
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -7206,8 +7220,8 @@ fn docs_acceptance_block(lines: &[&str], spec_prefix: &str) -> Result<usize, Str
 }
 
 /// The operator specs the audit requires a testable acceptance block for
-/// (`docs/handoffs/roadmap-temp-2026-11-28.md`, item H2): the DTF/HyprEQ port,
-/// Easy Mode Master, and full Windows support.
+/// (item H2): the DTF/HyprEQ port, Easy Mode Master, and full Windows support.
+/// The blocks are tracked in [`DOCS_SPEC_DOC`].
 const DOCS_REQUIRED_SPECS: [(&str, &str); 3] = [
     (
         "## Implementation spec — binaural transducer coupling, DTF bridge, HyprEQ port",
@@ -7217,17 +7231,18 @@ const DOCS_REQUIRED_SPECS: [(&str, &str); 3] = [
     ("## Implementation spec — full Windows support", "Windows"),
 ];
 
-/// The roadmap that carries the audited operator specs.
-const DOCS_SPEC_DOC: &str = "docs/handoffs/roadmap-temp-2026-11-28.md";
+/// The tracked document that carries the audited operator acceptance specs.
+const DOCS_SPEC_DOC: &str = "docs/design/acceptance-specs.md";
 
 fn docs_read(root: &std::path::Path, rel: &str) -> Result<String, String> {
     let path = root.join(rel);
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// README plus every top-level `docs/*.md`. Dated `docs/handoffs/` records are
-/// excluded: they are a log of past states and legitimately cite paths as they
-/// were, so holding them to the current tree would be a false claim.
+/// README plus every top-level `docs/*.md`. Documents in subdirectories are
+/// not scanned: design records under `docs/design/` are a log of past states
+/// and legitimately cite paths as they were, so holding them to the current
+/// tree would be a false claim.
 fn docs_live_files(root: &std::path::Path) -> Result<Vec<String>, String> {
     let mut files = vec!["README.md".to_string()];
     let dir = root.join("docs");

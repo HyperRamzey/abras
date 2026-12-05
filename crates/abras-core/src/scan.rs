@@ -4708,8 +4708,10 @@ sabotage_leg!(
 /// [`detect_rect_edge_points`], restoring the pre-fix ranking in which a larger
 /// same-aspect rectangle (a 16:10 monitor/backdrop) outranks the card on edge support.
 ///
-/// Kept in the shipped library: the `card_detect_contract` integration test links the core
-/// without `cfg(test)`, so a [`sabotage_leg!`] predicate would be the always-`false` stub.
+/// Form C (policy §1.3): the reader exists in unit-test and `test-support` builds only;
+/// the shipped twin is `false`. `card_detect_contract` links the core without `cfg(test)`,
+/// so that contract run must build with `--features test-support`.
+#[cfg(any(test, feature = "test-support"))]
 fn card_rank_area_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -4721,13 +4723,21 @@ fn card_rank_area_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped library always takes the fixed ranking.
+#[cfg(not(any(test, feature = "test-support")))]
+fn card_rank_area_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_LSD_EXACT_BIN=1|true` restores the pre-fix exact bin equality in
 /// [`line_segments_from_edges`]: a straight side whose per-pixel Sobel angles straddle an
 /// orientation bin boundary (the real captures' sides sit exactly on bin edges) shatters into
 /// 1-18 px fragments and the LSD rectangle path finds nothing. Turns
 /// `lsd_groups_a_straight_side_across_a_bin_boundary` red.
 ///
-/// Kept in the shipped library for the same reason as [`card_rank_area_sabotage`].
+/// Form C (policy §1.3) for the same reason as [`card_rank_area_sabotage`]: unit-test
+/// and `test-support` builds carry the reader, the shipped twin is `false`.
+#[cfg(any(test, feature = "test-support"))]
 fn lsd_exact_bin_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -4739,12 +4749,20 @@ fn lsd_exact_bin_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped library always takes the tolerance-comparison bin.
+#[cfg(not(any(test, feature = "test-support")))]
+fn lsd_exact_bin_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_CARD_SKIP_3SIDE=1|true` disables [`complete_quad_from_three_sides`], so a
 /// card side with no LSD segment (texture-dominated, e.g. the real right capture's bottom edge
 /// against the beard) can never be completed. Turns
 /// `three_side_completion_recovers_the_occluded_bottom_edge` red.
 ///
-/// Kept in the shipped library for the same reason as [`card_rank_area_sabotage`].
+/// Form C (policy §1.3) for the same reason as [`card_rank_area_sabotage`]: unit-test
+/// and `test-support` builds carry the reader, the shipped twin is `false`.
+#[cfg(any(test, feature = "test-support"))]
 fn card_skip_3side_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -4754,6 +4772,12 @@ fn card_skip_3side_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped library always attempts three-side completion.
+#[cfg(not(any(test, feature = "test-support")))]
+fn card_skip_3side_sabotage() -> bool {
+    false
 }
 
 sabotage_leg!(
@@ -4767,9 +4791,10 @@ sabotage_leg!(
 /// `ABRAS_SABOTAGE_CLEAR_SCAN_CAMS=1|true` clears the returned camera list, so the scan handoff
 /// sidecar has no poses to re-triangulate against and `abras-cli` refuses to persist it.
 ///
-/// Kept in the shipped library: the CLI's sidecar refusal documents this exact state as a core
-/// sabotage run (`ABRAS_SABOTAGE_CLEAR_SCAN_CAMS=1 abras-scan ...`), which links the core
-/// without `cfg(test)`.
+/// Form C (policy §1.3): the CLI's sidecar refusal documents this state as a core sabotage
+/// run (`ABRAS_SABOTAGE_CLEAR_SCAN_CAMS=1 abras-scan ...`), and `abras-scan` links the core
+/// without `cfg(test)`, so that run must build the CLI with `--features test-support`.
+#[cfg(any(test, feature = "test-support"))]
 fn clear_scan_cams_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -4779,6 +4804,12 @@ fn clear_scan_cams_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped scan always returns its camera list.
+#[cfg(not(any(test, feature = "test-support")))]
+fn clear_scan_cams_sabotage() -> bool {
+    false
 }
 
 /// `ABRAS_SABOTAGE_SCAN_SCALE_RATIO=1|true` forces the fixed-scale matcher branch.

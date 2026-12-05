@@ -532,7 +532,6 @@ pub fn rank_candidates(
 /// # Errors
 ///
 /// [`PreferenceError`] from [`measure_candidate`] or [`rank_candidates`].
-#[allow(clippy::too_many_arguments)]
 pub fn preference_for_plan(
     content: Content,
     room: RoomClass,

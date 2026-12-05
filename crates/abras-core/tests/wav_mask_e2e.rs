@@ -76,7 +76,8 @@ fn render(src: &Path, dst: &Path, order: Vec<Speaker>) {
     cfg.limiter.enable = false;
     cfg.order_v2 = Some(OrderV2::new(order));
     let opts = abras_core::pipeline::RenderOpts::new(&tools, &caps);
-    abras_core::pipeline::render_file(src, dst, &cfg, &opts).expect("render the bed through ffmpeg");
+    abras_core::pipeline::render_file(src, dst, &cfg, &opts)
+        .expect("render the bed through ffmpeg");
 }
 
 #[test]

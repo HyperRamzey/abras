@@ -12,7 +12,9 @@
 //! - `setupProcessing` opens the relay session (`ShellCore::open_session`) and
 //!   freezes the reported `pdc_frames`; `getLatencySamples` returns that value.
 //!   VST 3 forbids a latency change while the processor is active, and the core
-//!   only publishes a new PDC at activation.
+//!   only publishes a new PDC at activation, so a setup call that arrives while
+//!   active is refused with `kResultFalse` instead of borrowing the core
+//!   against a running `process`.
 //! - `process` forwards the host's stereo mix to the core and emits its dry,
 //!   PDC-aligned monitor output. Parameter-change points are applied at their
 //!   sample offsets by splitting the block; the path allocates nothing and
@@ -39,10 +41,26 @@
 //! # Safety
 //!
 //! All `unsafe` is confined to the COM/ABI shim in this crate. Every exported
-//! C entry point is wrapped in `catch_unwind`; the COM method bodies that the
-//! host can reach are guarded as well. The realtime callback is the one place
-//! where a panic would be caught by the core anyway; the shell adds its own
-//! boundary and silences the block on a shell-level panic.
+//! C entry point (`GetPluginFactory`, `ModuleEntry`/`ModuleExit`,
+//! `BundleEntry`/`BundleExit`, `InitDll`/`ExitDll`) is wrapped in
+//! `catch_unwind`. On the COM side the boundary covers the methods that reach
+//! the relay core or a host stream: `terminate`, `Drop`, `setActive`,
+//! `setState`, `getState`, `setupProcessing`, `process` and the controller's
+//! `setComponentState`. The remaining COM methods only validate pointers, copy
+//! fixed fields or return constants, and run without a boundary. A panic
+//! inside `ShellCore::process` is contained by the core's own boundary, which
+//! falls back to a direct dry copy; the shell's boundary additionally silences
+//! the block when a shell-level panic escapes `process_impl`.
+
+// One VST 3 entry family exists per host platform: `ModuleEntry` on Linux,
+// `InitDll` on Windows, `BundleEntry` on macOS. On any other `target_os` the
+// library would compile without the symbol its host searches for, so fail here
+// instead of shipping a bundle that loads and then exposes no entry point.
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+compile_error!(
+    "abras-relay-vst3 supports only linux, windows and macos; \
+     this target has no VST 3 module entry point"
+);
 
 pub mod bridge;
 
@@ -422,6 +440,105 @@ mod tests {
         assert!(
             production.contains(release_stub),
             "the constant-false `flag` stub (release build) is missing or wrongly gated"
+        );
+    }
+
+    /// The Safety docs must name exactly the COM methods that run inside a
+    /// panic boundary here, and nothing broader. The set is derived from the
+    /// sources, where a method counts when its body calls `guard` or
+    /// `catch_unwind`; the expected list below pins it, so dropping a boundary
+    /// or adding one without the docs is red.
+    ///
+    /// Sabotage: remove a `guard` (e.g. from `setState`) — the derived set no
+    /// longer matches and this test goes red; restore the old "guarded as
+    /// well" wording — the absence check goes red.
+    #[test]
+    fn the_panic_boundary_claim_matches_the_guarded_methods() {
+        fn guarded(source: &str) -> Vec<&str> {
+            let mut found: Vec<&str> = Vec::new();
+            let mut current = "";
+            for line in source.lines() {
+                let trimmed = line.trim_start();
+                if let Some(rest) = trimmed
+                    .strip_prefix("unsafe fn ")
+                    .or_else(|| trimmed.strip_prefix("fn "))
+                {
+                    current = rest
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .next()
+                        .unwrap_or("");
+                }
+                let is_body = !trimmed.starts_with("//");
+                let guards = trimmed.contains("guard(kResultFalse")
+                    || trimmed.contains("catch_unwind(AssertUnwindSafe");
+                if is_body && guards && !current.is_empty() && !found.contains(&current) {
+                    found.push(current);
+                }
+            }
+            found
+        }
+
+        let mut methods = guarded(include_str!("processor.rs"));
+        methods.extend(guarded(include_str!("controller.rs")));
+        methods.sort_unstable();
+        assert_eq!(
+            methods,
+            [
+                "drop",
+                "getState",
+                "process",
+                "setActive",
+                "setComponentState",
+                "setState",
+                "setupProcessing",
+                "terminate",
+            ],
+            "the guarded COM method set changed; update the Safety docs and this list"
+        );
+
+        let source = include_str!("lib.rs");
+        let (production, _) = source
+            .split_once("#[cfg(test)]\nmod tests {")
+            .expect("the lib.rs test module marker");
+        assert!(
+            !production.contains("guarded as well"),
+            "the Safety docs reinstated the blanket claim that every host-reachable COM body is guarded"
+        );
+        let (_, safety) = production
+            .split_once("//! # Safety")
+            .expect("the Safety section");
+        let safety = safety.split("//! #").next().unwrap_or(safety);
+        for method in methods {
+            let token = if method == "drop" {
+                "`Drop`".to_owned()
+            } else {
+                format!("`{method}`")
+            };
+            assert!(
+                safety.contains(&token),
+                "the Safety section does not name the guarded method {token}"
+            );
+        }
+    }
+
+    /// Source-level guard for the platform gate: on a `target_os` with no VST 3
+    /// entry point the crate must fail to compile rather than ship a library
+    /// that loads and exposes nothing. No unsupported target is installed on
+    /// this host, so the negative compile is not runnable here; this pins the
+    /// gate and its three-platform predicate.
+    ///
+    /// Sabotage: delete the `compile_error!` block — this test goes red.
+    #[test]
+    fn unsupported_targets_fail_at_compile_time() {
+        let source = include_str!("lib.rs");
+        let (production, _) = source
+            .split_once("#[cfg(test)]\nmod tests {")
+            .expect("the lib.rs test module marker");
+        let gate = "#[cfg(not(any(target_os = \"linux\", target_os = \"windows\", \
+                    target_os = \"macos\")))]\ncompile_error!(";
+        assert!(
+            production.contains(gate),
+            "the compile-time platform gate is missing or its platform set changed"
         );
     }
 }

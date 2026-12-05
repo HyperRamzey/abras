@@ -77,6 +77,11 @@ jobs:
             libxcb1-dev libx11-dev libxcursor-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev
       - name: Build, verify, guard
+        # Use the nightly this job installed: the workspace floats on the channel,
+        # but a tag must not update the toolchain mid-build. Dev scripts keep the
+        # floating-nightly refresh.
+        env:
+          ABRAS_SKIP_TOOLCHAIN_UPDATE: "1"
         run: ./scripts/release.sh
       - name: What shipped
         run: |
@@ -125,6 +130,14 @@ jobs:
         with:
           name: abras-artifacts
           path: dist
+      - name: Verify the downloaded artefacts
+        # The artefacts job checked the checksums before upload; this is the same
+        # check on the bytes this job actually publishes. A corrupted or mixed-up
+        # download would otherwise be released beside a sha256sums.txt that does
+        # not match it, and users would discover it, not CI.
+        run: |
+          cd dist
+          sha256sum -c sha256sums.txt
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -132,13 +145,21 @@ jobs:
         run: |
           tag=${GITHUB_REF_NAME}
           notes="Built by CI from $tag. Needs ffmpeg on PATH; x86-64-v3 (AVX2, 2013+) CPU."
+          # A semver prerelease (`v0.5.0-beta.1`) must not become GitHub's "Latest
+          # release": users taking the default download would get a beta presented
+          # as current. `--latest=false` states that explicitly.
+          flags=(--title "ABRAS $tag" --notes "$notes")
+          if [[ ${tag#v} == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          else
+            flags+=(--latest)
+          fi
           # $ARTIFACT_GLOBS is unquoted on purpose: bash expands it to the
           # verified file list (the artefacts job proved each pattern matches
           # exactly one file).
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "ABRAS $tag" --notes "$notes" --latest
+            gh release edit "$tag" "${flags[@]}"
             gh release upload "$tag" --clobber $ARTIFACT_GLOBS
           else
-            gh release create "$tag" --title "ABRAS $tag" --notes "$notes" --latest \
-              $ARTIFACT_GLOBS
+            gh release create "$tag" "${flags[@]}" $ARTIFACT_GLOBS
           fi

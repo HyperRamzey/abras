@@ -3,7 +3,7 @@
 Date: 2026-12-02 (design). Rewritten 2026-12-04 against the shipped seam; the
 original revision described a `--bridge-mode hoa7` GUI path that was never
 shipped. **This document is the G1 parity reference** for the Atmos/bridge row
-in `docs/handoffs/gui-cli-parity-2026-12-02.md` (row G1).
+in `docs/design/gui-cli-parity-2026-12-02.md` (row G1).
 
 The seam as shipped: the GUI spawns the `abras` binary with
 `--bridge-render --bridge-mode hoa7-bus`. The child demuxes/decodes and writes

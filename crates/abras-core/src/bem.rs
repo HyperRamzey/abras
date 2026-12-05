@@ -4972,6 +4972,11 @@ impl FmmBemSolver {
                     let attempt = if forced_error {
                         Err("forced device GMRES failure (test-only)".to_string())
                     } else {
+                        // Counted before the entry point runs: a zero-cap call is
+                        // rejected inside `bem_gmres_solve`, so a wrongly admitted
+                        // solve must still be visible as an attempt.
+                        #[cfg(test)]
+                        note_bem_device_gmres_attempt();
                         op.bem_gmres_solve(
                             &rhs_re,
                             &rhs_im,
@@ -8489,6 +8494,7 @@ thread_local! {
     static BEM_DEVICE_GMRES_OVERRIDE: std::cell::Cell<Option<bool>> =
         const { std::cell::Cell::new(None) };
     static BEM_DEVICE_GMRES_SOLVES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BEM_DEVICE_GMRES_ATTEMPTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 // Test-only forced device failures, so the two fallback-recording paths can be
@@ -8521,6 +8527,20 @@ fn bem_device_gmres_solves() -> u64 {
 #[cfg(all(test, feature = "cuda"))]
 fn note_bem_device_gmres_solve() {
     BEM_DEVICE_GMRES_SOLVES.with(|c| c.set(c.get() + 1));
+}
+
+/// Number of device-GMRES entry attempts on this thread (test builds only).
+/// Counted at the call site before the device solver runs, so an excluded solve
+/// that wrongly reaches the entry point is visible even when the call itself
+/// fails (a zero iteration cap rejects before solving).
+#[cfg(all(test, feature = "cuda"))]
+fn bem_device_gmres_attempts() -> u64 {
+    BEM_DEVICE_GMRES_ATTEMPTS.with(|c| c.get())
+}
+
+#[cfg(all(test, feature = "cuda"))]
+fn note_bem_device_gmres_attempt() {
+    BEM_DEVICE_GMRES_ATTEMPTS.with(|c| c.set(c.get() + 1));
 }
 
 #[cfg(all(feature = "cuda", not(test)))]
@@ -8896,9 +8916,10 @@ fn bem_gmres_eligibility_sabotage() -> bool {
 
 /// Cached test-only switch for the iteration-cap clause of the device-GMRES
 /// eligibility check: when armed, a zero-cap solve (`max_iters = 0`) is treated
-/// as eligible, the device solver rejects it, and the recorded `bem-matvec` CPU
-/// fallback turns the zero-cap leg of
-/// `cuda_device_gmres_eligibility_exclusions_keep_the_host_loop` red.
+/// as eligible and reaches the device entry point (the device solver then rejects
+/// it), so the zero-cap leg of
+/// `cuda_device_gmres_eligibility_exclusions_keep_the_host_loop` turns red on the
+/// thread-local attempt counter.
 #[cfg(all(test, feature = "cuda"))]
 fn bem_gmres_eligible_zero_cap_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -13201,6 +13222,111 @@ f 1 1 2
         }
     }
 
+    /// End-to-end dense-vs-ACA comparison on the same mesh and RHS (one ear, one
+    /// source direction at 16 kHz) for n=2048 and n=8192, recorded for the
+    /// operator-selection rationale: wall time, process peak RSS, GMRES
+    /// residual, and the HRTF error of ACA against the dense reference.
+    ///
+    /// `cargo test --release -p abras-core --lib bem::tests::dense_vs_aca_end_to_end -- --ignored --nocapture --test-threads=1`
+    ///
+    /// The dense CPU path recomputes each coefficient per matvec and stores no
+    /// matrix; the documented `16 n^2` footprint is the explicit operator the
+    /// CUDA path materialises, measured here as the host allocation of
+    /// [`FmmBemSolver::dense_matrix`] and reported separately.
+    #[test]
+    #[ignore = "measurement; run in release with --ignored --nocapture --test-threads=1"]
+    fn dense_vs_aca_end_to_end() {
+        #[cfg(target_os = "linux")]
+        fn rss_pair() -> (i64, i64) {
+            (
+                proc_status_kib("VmRSS:").unwrap_or(0) as i64,
+                proc_status_kib("VmHWM:").unwrap_or(0) as i64,
+            )
+        }
+        #[cfg(not(target_os = "linux"))]
+        fn rss_pair() -> (i64, i64) {
+            (0, 0)
+        }
+        let c = 343.0;
+        let f_hz = 16_000.0;
+        let tol = 1e-12;
+        let max_iters = 500;
+        for (name, mesh) in [
+            ("sphere2048", TriangleMesh::sphere(0.0875, 4)),
+            ("sphere8192", TriangleMesh::sphere(0.0875, 5)),
+        ] {
+            let solver = FmmBemSolver::new(&mesh).expect("BEM solver");
+            let n = solver.elements.len();
+            let k = 2.0 * PI * f_hz / c;
+            let sources = [sph_to_cart(30.0, 0.0, 2.0)];
+            let policy = BemOperatorPolicy::default();
+
+            // Explicit dense operator footprint: the CUDA path builds both n x n
+            // matrices on the host (16 n^2 B) before upload. The CPU GMRES path
+            // recomputes coefficients instead, so this is a separate probe.
+            #[cfg(feature = "cuda")]
+            {
+                let (rss0, hwm0) = rss_pair();
+                let t = std::time::Instant::now();
+                let (mr, mi) = solver.dense_matrix(k, false);
+                let build_s = t.elapsed().as_secs_f64();
+                let (rss1, hwm1) = rss_pair();
+                println!(
+                    "dense-matrix name={name} n={n} bytes={} (16n^2={}) build_s={build_s:.3} \
+                     rss_delta_kib={} hwm_delta_kib={}",
+                    8 * (mr.len() + mi.len()),
+                    16 * n * n,
+                    rss1 - rss0,
+                    hwm1 - hwm0
+                );
+                drop(mr);
+                drop(mi);
+            }
+
+            let mut hrtfs: Vec<Vec<Complex>> = Vec::new();
+            for (mode, operator) in [
+                ("dense", BemOperator::DenseExact),
+                ("aca", BemOperator::AcaHMatrix),
+            ] {
+                let (rss0, hwm0) = rss_pair();
+                let t = std::time::Instant::now();
+                let mut rep = GmresReport::default();
+                let (h, choice) = solver.solve_reciprocal_hrtfs_with_operator_limits(
+                    f_hz,
+                    c,
+                    &sources,
+                    solver.left_ear_elem,
+                    operator,
+                    true,
+                    &policy,
+                    tol,
+                    max_iters,
+                    None,
+                    false,
+                    Some(&mut rep),
+                );
+                let wall_s = t.elapsed().as_secs_f64();
+                let (rss1, hwm1) = rss_pair();
+                assert_eq!(choice.operator, operator, "forced operator was substituted");
+                println!(
+                    "solve name={name} n={n} operator={mode} f_hz={f_hz} wall_s={wall_s:.3} \
+                     rss_delta_kib={} hwm_delta_kib={} iters={} final_resid={:.3e} h0={:.9}",
+                    rss1 - rss0,
+                    hwm1 - hwm0,
+                    rep.iterations,
+                    rep.final_unpreconditioned_residual.unwrap_or(f64::NAN),
+                    h[0].norm()
+                );
+                hrtfs.push(h);
+            }
+            let rel = hrtfs[1][0].sub(hrtfs[0][0]).norm() / hrtfs[0][0].norm().max(1e-300);
+            println!(
+                "accuracy name={name} n={n} rel_aca_vs_dense={rel:.3e} db={:.3}",
+                20.0 * rel.log10()
+            );
+        }
+    }
+
     /// Scaling measurement for the directive's 15k-25k element regime, on the
     /// largest exactly-generated sphere used here (8192 elements). Compares leaf
     /// capacities and rank caps against one dense matvec.
@@ -15420,16 +15546,17 @@ mod cuda_bem_parity_tests {
 
     /// Every device-GMRES eligibility exclusion, pinned one leg at a time: the
     /// device engine must stay out of the solve and the host loop must carry it.
-    /// The thread-local device-solve counter is the observable — an excluded call
-    /// that enters the device engine moves it — and the `bem-matvec` CPU-fallback
-    /// counter catches the `max_iters = 0` leg, where a wrongly admitted device
-    /// call fails before solving and is recorded as a fallback.
+    /// Two thread-local counters are the observables, so a concurrently running
+    /// test cannot perturb them: the device-attempt counter moves when an excluded
+    /// call wrongly reaches the entry point (the zero-cap leg is caught here —
+    /// the device solver rejects it before solving), and the device-solve counter
+    /// moves when one wrongly completes.
     ///
     /// Sabotage legs: `ABRAS_SABOTAGE_BEM_GMRES_ELIGIBILITY=1` forces the whole
-    /// gate open (the not-opted-in, ACA and host-pin legs then enter the device
-    /// solve); `ABRAS_SABOTAGE_BEM_GMRES_ELIGIBLE_ZERO_CAP=1` drops only the
-    /// iteration-cap clause (the zero-cap leg then records a `bem-matvec` CPU
-    /// fallback). Each turns this test red.
+    /// gate open (the not-opted-in, ACA and host-pin legs then reach the device
+    /// entry point); `ABRAS_SABOTAGE_BEM_GMRES_ELIGIBLE_ZERO_CAP=1` drops only
+    /// the iteration-cap clause (the zero-cap leg then reaches it). Each turns
+    /// this test red.
     #[test]
     fn cuda_device_gmres_eligibility_exclusions_keep_the_host_loop() {
         let Some(_rt) = shared_cuda_runtime_or_skip(
@@ -15447,7 +15574,7 @@ mod cuda_bem_parity_tests {
         let low_k = 2.0 * PI * 2_500.0 / 344.85;
         let high_k = 2.0 * PI * 8_000.0 / 344.85;
 
-        // One solve: `(choice, report, device solves entered, bem-matvec CPU fallbacks)`.
+        // One solve: `(choice, report, device solves entered, device entry attempts)`.
         // The CHIEF term mirrors `solve_reciprocal_hrtfs_impl`, so each leg solves
         // the production system for its frequency rather than an unregularized one.
         let run = |k: f64,
@@ -15455,7 +15582,7 @@ mod cuda_bem_parity_tests {
                    max_iters: usize,
                    forced: Option<BemOperator>,
                    pol: &BemOperatorPolicy|
-         -> (BemOperatorChoice, GmresReport, u64, usize) {
+         -> (BemOperatorChoice, GmresReport, u64, u64) {
             let alpha = solver.chief_alpha(k);
             let chief_mat = if alpha > 0.0 {
                 solver.chief_matrix(k)
@@ -15463,7 +15590,7 @@ mod cuda_bem_parity_tests {
                 Vec::new()
             };
             let solves_before = bem_device_gmres_solves();
-            let (_, cpu_before) = crate::cuda_report::stage_counts("bem-matvec");
+            let attempts_before = bem_device_gmres_attempts();
             let mut rep = GmresReport::default();
             let (_x, choice) = solver.solve_gmres_with_chief_cuda_impl(
                 k,
@@ -15480,60 +15607,57 @@ mod cuda_bem_parity_tests {
                 Some(&mut rep),
             );
             let solves_after = bem_device_gmres_solves();
-            let (_, cpu_after) = crate::cuda_report::stage_counts("bem-matvec");
+            let attempts_after = bem_device_gmres_attempts();
             (
                 choice,
                 rep,
                 solves_after - solves_before,
-                cpu_after - cpu_before,
+                attempts_after - attempts_before,
             )
         };
 
         // 1. Not opted in: `ABRAS_BEM_DEVICE_GMRES` / the thread pin is off.
         set_bem_device_gmres_enabled(false);
-        let (choice, rep, entered, fallbacks) =
+        let (choice, rep, entered, attempts) =
             run(low_k, true, 120, Some(BemOperator::FmmDipoleP1), &policy);
         assert_eq!(choice.operator, BemOperator::FmmDipoleP1);
         assert_eq!(
-            entered, 0,
-            "the device GMRES ran while the engine was not opted in"
+            attempts, 0,
+            "the device GMRES entry point ran while the engine was not opted in"
         );
-        assert_eq!(
-            fallbacks, 0,
-            "an excluded opt-in solve fell back on the CPU"
-        );
+        assert_eq!(entered, 0);
         assert!(
             rep.iterations > 0,
             "the host loop must have solved the excluded system"
         );
 
-        // 2. Zero iteration cap: no device call, and therefore no device fallback.
+        // 2. Zero iteration cap: no device call at all.
         set_bem_device_gmres_enabled(true);
-        let (choice, rep, entered, fallbacks) =
+        let (choice, rep, entered, attempts) =
             run(low_k, true, 0, Some(BemOperator::FmmDipoleP1), &policy);
         assert_eq!(choice.operator, BemOperator::FmmDipoleP1);
-        assert_eq!(entered, 0, "the device GMRES ran for a zero iteration cap");
         assert_eq!(
-            fallbacks, 0,
-            "a zero-cap solve attempted the device engine and recorded a bem-matvec \
-             CPU fallback; the iteration-cap exclusion must keep it on the host"
+            attempts, 0,
+            "a zero-cap solve reached the device GMRES entry point; the iteration-cap \
+             exclusion must keep it on the host"
         );
+        assert_eq!(entered, 0);
         assert_eq!(rep.iterations, 0);
 
         // 3. ACA H-matrix operator: its bit-exact CPU/GPU contract requires the host
         //    loop even though a device ACA operator exists.
-        let (choice, rep, entered, fallbacks) = run(high_k, true, 120, None, &policy);
+        let (choice, rep, entered, attempts) = run(high_k, true, 120, None, &policy);
         assert_eq!(
             choice.operator,
             BemOperator::AcaHMatrix,
             "the ACA leg must actually select the ACA operator"
         );
         assert_eq!(
-            entered, 0,
-            "the device GMRES ran on the ACA H-matrix operator, whose bit-exact \
-             CPU/GPU contract requires the host loop"
+            attempts, 0,
+            "the device GMRES entry point ran on the ACA H-matrix operator, whose \
+             bit-exact CPU/GPU contract requires the host loop"
         );
-        assert_eq!(fallbacks, 0);
+        assert_eq!(entered, 0);
         assert!(
             rep.iterations > 0,
             "the host loop must have solved the ACA system"
@@ -15541,28 +15665,29 @@ mod cuda_bem_parity_tests {
 
         // 4. Host-GMRES pin (test-only benchmark switch).
         set_bem_force_host_gmres(true);
-        let (choice, rep, entered, fallbacks) =
+        let (choice, rep, entered, attempts) =
             run(low_k, true, 120, Some(BemOperator::FmmDipoleP1), &policy);
         set_bem_force_host_gmres(false);
         assert_eq!(choice.operator, BemOperator::FmmDipoleP1);
         assert_eq!(
-            entered, 0,
-            "the device GMRES ran despite the host-GMRES pin"
+            attempts, 0,
+            "the device GMRES entry point ran despite the host-GMRES pin"
         );
-        assert_eq!(fallbacks, 0);
+        assert_eq!(entered, 0);
         assert!(
             rep.iterations > 0,
             "the host loop must have solved the pinned system"
         );
 
         // 5. No device operator built (`use_cuda = false`).
-        let (choice, rep, entered, _) =
+        let (choice, rep, entered, attempts) =
             run(low_k, false, 120, Some(BemOperator::FmmDipoleP1), &policy);
         assert_eq!(choice.operator, BemOperator::FmmDipoleP1);
         assert_eq!(
-            entered, 0,
-            "the device GMRES ran without a device-resident operator"
+            attempts, 0,
+            "the device GMRES entry point ran without a device-resident operator"
         );
+        assert_eq!(entered, 0);
         assert!(
             rep.iterations > 0,
             "the host loop must have solved the CPU-only system"

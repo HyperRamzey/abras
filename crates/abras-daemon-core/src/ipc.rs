@@ -5668,7 +5668,7 @@ mod tests {
         }
     }
 
-    /// L1 in `docs/handoffs/daemon-lifecycle-xtc-2026-12-04.md`: the command
+    /// L1 in `docs/design/daemon-lifecycle-xtc-2026-12-04.md`: the command
     /// replies with the snapshot and sets the flag the run loop polls. The
     /// write-before-flag ordering is enforced in `respond` (the flag is not
     /// set in the match arm), so the 100 ms poll cannot unlink the sockets
@@ -7200,6 +7200,93 @@ mod tests {
             drop(relay_client);
             let _ = player_handle.join();
             let _ = relay_handle.join();
+        }
+    }
+
+    /// §2.3: a mid-session violation closes the session with a named error,
+    /// not a silent EOF. A malformed header answers `protocol_error`, a header
+    /// at the wrong rate answers `rate_unsupported`, and both release the
+    /// one-session slot.
+    #[test]
+    fn relay_protocol_violations_answer_a_named_error_before_closing() {
+        fn connection(
+            feed: Arc<PcmFeed>,
+            relay: Arc<RelayState>,
+            shutdown: Arc<AtomicBool>,
+        ) -> (UnixStream, thread::JoinHandle<()>) {
+            let (client, server) = UnixStream::pair().unwrap();
+            let handle = thread::spawn(move || {
+                handle_pcm_client_with(
+                    LocalStream::from_unix(server),
+                    feed,
+                    48_000,
+                    relay,
+                    shutdown,
+                    Duration::from_secs(5),
+                    Duration::from_secs(5),
+                )
+            });
+            (client, handle)
+        }
+        const RELAY: &str = r#"{"v":2,"cmd":"pcm_open","mode":"relay","rate":48000,"channels":2,"format":"f32le","pre_roll_frames":960,"block_frames":512}"#;
+
+        // A malformed header (bad magic) after the session is open.
+        {
+            let feed = PcmFeed::new(PCM_FEED_FRAMES);
+            let relay = test_relay();
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let (mut client, handle) = connection(feed, relay.clone(), shutdown.clone());
+            client.write_all(RELAY.as_bytes()).unwrap();
+            client.write_all(b"\n").unwrap();
+            let mut pending = Vec::new();
+            let opened = read_json_line(&mut client, &mut pending, Duration::from_secs(2)).unwrap();
+            assert_eq!(opened["ok"], true, "the relay opens: {opened}");
+            let session_id = opened["session_id"].as_u64().unwrap();
+            client
+                .write_all(&[0u8; abras_relay_protocol::frame::HEADER_BYTES])
+                .unwrap();
+            let error = read_json_line(&mut client, &mut pending, Duration::from_secs(2))
+                .expect("a named error reply, not a silent close");
+            assert_eq!(error["ok"], false, "{error}");
+            assert_eq!(error["code"], "protocol_error", "{error}");
+            assert_eq!(error["id"], session_id, "{error}");
+            assert!(
+                read_json_line(&mut client, &mut pending, Duration::from_secs(2)).is_err(),
+                "the named error is followed by the close"
+            );
+            shutdown.store(true, Ordering::SeqCst);
+            drop(client);
+            let _ = handle.join();
+            assert!(
+                !relay.session_busy(),
+                "the refused session released the one-session slot"
+            );
+        }
+
+        // A well-formed header whose rate does not match the negotiated rate.
+        {
+            let feed = PcmFeed::new(PCM_FEED_FRAMES);
+            let relay = test_relay();
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let (mut client, handle) = connection(feed, relay.clone(), shutdown.clone());
+            client.write_all(RELAY.as_bytes()).unwrap();
+            client.write_all(b"\n").unwrap();
+            let mut pending = Vec::new();
+            let opened = read_json_line(&mut client, &mut pending, Duration::from_secs(2)).unwrap();
+            assert_eq!(opened["ok"], true, "the relay opens: {opened}");
+            let header = FrameHeader::keepalive(44_100, 0).to_bytes().unwrap();
+            client.write_all(&header).unwrap();
+            let error = read_json_line(&mut client, &mut pending, Duration::from_secs(2))
+                .expect("a named error reply, not a silent close");
+            assert_eq!(error["ok"], false, "{error}");
+            assert_eq!(error["code"], "rate_unsupported", "{error}");
+            shutdown.store(true, Ordering::SeqCst);
+            drop(client);
+            let _ = handle.join();
+            assert!(
+                !relay.session_busy(),
+                "the rate-refused session released the one-session slot"
+            );
         }
     }
 

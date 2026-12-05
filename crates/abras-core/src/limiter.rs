@@ -2004,23 +2004,47 @@ mod tests {
     /// in place and would *not* red this test; the env lever is the executable
     /// recipe. That is the whole answer to asking for a wider band: the margin is
     /// earned at the worst cell in the grid, not guessed at.
+    ///
+    /// The ceiling is graded with a fixed x8 meter over the delivered samples,
+    /// not by the limiter's own report, whose meter runs at the configured
+    /// ratio: an X2/X4/X16/X32 report cannot falsify its own under-read.
     #[test]
     fn the_ceiling_holds_across_ratios_lookahead_and_depth() {
         let mut worst = f64::NEG_INFINITY;
         let mut at = String::new();
         let mut cells = 0usize;
+        let mut fails: Vec<String> = Vec::new();
         for la in [MIN_LOOKAHEAD_MS, 1.0, MAX_LOOKAHEAD_MS] {
             for ratio in [Ratio::X2, Ratio::X4, Ratio::X8, Ratio::X16, Ratio::X32] {
                 for &ceil in &[-1.0, -3.0, -6.0, -12.0, -18.0] {
                     let c = cfg(ceil, ratio, la);
                     for (i, m) in probe_materials().into_iter().enumerate() {
-                        let (_, r) = run(c, &[m], 333);
+                        let (out, r) = run(c, &[m], 333);
                         cells += 1;
-                        let margin = r.post_dbtp - ceil;
+                        // Grade the delivered samples with a fixed x8 meter, not
+                        // `r.post_dbtp` (which uses the configured ratio and so
+                        // cannot detect that ratio's under-read). The burst fixture
+                        // (#0) carries a 23 kHz segment above tp::BAND_EDGE, so it
+                        // is held to the documented band caveat; the level-step
+                        // fixtures hold the hard ceiling.
+                        let (post, sample) = delivered_dbtp(&out);
+                        let allowed = if i == 0 { ceil + c.band_caveat_db() } else { ceil };
+                        let margin = post - allowed;
+                        if margin > 0.0 {
+                            fails.push(format!(
+                                "{ratio:?} ceil {ceil:+.0} look {la} material #{i}: \
+                                 x8 {post:+.3}, allowed {allowed:+.3}, sample {sample:+.3}, \
+                                 report {:+.3}",
+                                r.post_dbtp
+                            ));
+                        }
                         if margin > worst {
                             worst = margin;
                             at = format!(
-                                "lookahead {la} ms, {ratio:?}, ceiling {ceil} dBTP, material #{i}"
+                                "lookahead {la} ms, {ratio:?}, ceiling {ceil} dBTP, \
+                                 material #{i} (report {:.3}, x8 {post:.3}, sample {sample:.3}, \
+                                 allowed {allowed:+.3})",
+                                r.post_dbtp
                             );
                         }
                     }
@@ -2028,9 +2052,11 @@ mod tests {
             }
         }
         assert!(
-            worst <= 0.0,
+            fails.is_empty(),
             "post-limiter true peak sat {worst:+.4} dB over its ceiling at {at} \
-             ({cells} configurations)"
+             ({cells} configurations, {} over): {:?}",
+            fails.len(),
+            &fails[..fails.len().min(12)]
         );
     }
 
@@ -2082,6 +2108,25 @@ mod tests {
         }
         let r = lim.report();
         (out, r)
+    }
+
+    /// Independent x8 meter over the delivered samples (latency + flush tail).
+    ///
+    /// The limiter's own report measures with the *configured* ratio, so grading
+    /// the ceiling with `Report::post_dbtp` cannot see a detector under-read: an
+    /// X2/X4/X16/X32 report would agree with itself while the true peak sits
+    /// above the line. This is the same fixed-x8 measurement the verifier
+    /// applies, available to every grid cell.
+    fn delivered_dbtp(out: &[Vec<f64>]) -> (f64, f64) {
+        let mut meter = TruePeak::new(Ratio::X8, out.len().max(1));
+        let mut sample = 0.0f64;
+        for (c, ch) in out.iter().enumerate() {
+            for &v in ch {
+                sample = sample.max(v.abs());
+            }
+            meter.push_ch(c, ch);
+        }
+        (meter.dbtp(), 20.0 * sample.max(1e-30).log10())
     }
 
     /// Materials that move the slow stage hard.
@@ -2244,6 +2289,11 @@ mod tests {
     /// The headline claim: measured output true peak never exceeds the ceiling, for
     /// every ratio, ceiling and lookahead on deliberately hostile material.
     ///
+    /// Graded with a fixed x8 meter over the delivered samples (latency + flush
+    /// tail), the same measurement the verifier applies. The limiter's own report
+    /// measures with the configured ratio, so it is reported alongside but never
+    /// decides this invariant.
+    ///
     /// Every case runs even when one fails, and the message names the worst offender,
     /// because "the first case that failed" is a much less useful number than "the
     /// largest overshoot anywhere in the matrix".
@@ -2259,7 +2309,11 @@ mod tests {
                 for &la in &[MIN_LOOKAHEAD_MS, 1.0, MAX_LOOKAHEAD_MS] {
                     let (out, r) = run(cfg(ceiling, ratio, la), std::slice::from_ref(&x), 333);
                     cases += 1;
-                    let excess = r.post_dbtp - ceiling;
+                    // Fixed x8 grading of the delivered samples: the report's own
+                    // meter runs at the configured ratio, so it cannot falsify the
+                    // ceiling claim for X2/X4/X16/X32.
+                    let (post, sample) = delivered_dbtp(&out);
+                    let excess = post - ceiling;
                     if excess < landing.0 {
                         landing = (excess, r.guard_db, format!("{ratio} at {ceiling} dBTP"));
                     }
@@ -2268,8 +2322,9 @@ mod tests {
                             excess,
                             format!(
                                 "{ratio} at {ceiling} dBTP, {la} ms requested / {:.3} ms \
-                                 effective, gain reduction {:.3} dB",
-                                r.effective_lookahead_ms, r.max_gain_reduction_db
+                                 effective, gain reduction {:.3} dB (report {:.3}, \
+                                 sample {sample:.3})",
+                                r.effective_lookahead_ms, r.max_gain_reduction_db, r.post_dbtp
                             ),
                         );
                     }

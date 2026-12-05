@@ -22,6 +22,9 @@
 //! One test function: `clap_entry` init and `ABRAS_DAEMON_SOCKET` are
 //! process-global, and the phases must run in order against one mock.
 
+// The shared mock relay is a Unix-socket server, so this target is Unix-only.
+#![cfg(unix)]
+
 mod support;
 
 #[path = "../../abras-relay-plugin/tests/common/mod.rs"]

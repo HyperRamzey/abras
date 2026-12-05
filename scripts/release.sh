@@ -494,6 +494,24 @@ if [[ ${1:-} == --check-late-bus ]]; then
   late_bus_gate
   exit 0
 fi
+# Two refusals on the build path only; every check mode exits above. Both guard
+# against artefacts whose sha256sums.txt certifies them while nothing downstream
+# can tell they are wrong.
+#  * A tag run must carry the version its tag names: release.yml titles the release
+#    from GITHUB_REF_NAME while the artefact names come from cargo metadata, so a
+#    mismatched tag would publish `v0.6.0`-labelled assets named `abras-0.5.0-*`.
+#  * A dirty tree builds bytes no tag describes. CI checkouts are clean; this guards
+#    a local run. Only tracked modifications refuse: ignored and untracked files
+#    cannot enter a Cargo build or the explicit staging lists.
+if [[ ${GITHUB_REF_TYPE:-} == tag ]]; then
+  [[ ${GITHUB_REF_NAME:-} == "v$V" ]] ||
+    { echo "release.sh: tag ${GITHUB_REF_NAME:-<unset>} does not match the workspace version v$V" >&2; exit 1; }
+fi
+if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+  echo "release.sh: tracked files have uncommitted changes; refusing to build a release from a dirty tree" >&2
+  git status --short --untracked-files=no >&2
+  exit 1
+fi
 dist="$here/dist"
 rm -rf "$dist"
 mkdir -p "$dist"
@@ -564,7 +582,16 @@ late_bus_gate
 verify_gate_groups "$L/abras-verify"
 
 say "the numerical contract, for exactly these flags"
-"$L/abras-verify" --require-all | tail -3
+# GPU-less hosts (this tag runner included) have no nvcc/cuobjdump, so the cuda
+# group's missing-toolkit Info row is fatal under --require-all. Gate on the 13
+# host groups here; the cuda group runs on GPU hardware (master-setup --cuda,
+# the operator's verifier runs) and the 14-group surface check above is unchanged.
+verify_groups=(--require-all)
+for g in contraction asm acoustics cochlea localization blackwell ntt bem \
+  scan mastering coloration ballistic docs; do
+  verify_groups+=(--group "$g")
+done
+"$L/abras-verify" "${verify_groups[@]}" | tail -3
 
 # The tracked Plus golden gate, on the release binary itself: its inputs come from
 # the tracked LCG generator and its baseline from the tracked fixture. The
@@ -611,11 +638,25 @@ stage_licenses "$appdir/usr/share/doc/abras"
 verify_licenses "$appdir/usr/share/doc/abras"
 ln -sf usr/share/icons/hicolor/scalable/apps/abras.svg "$appdir/.DirIcon"
 
-# Cached outside dist, which is only ever the thing you upload.
-tool=${LINUXDEPLOY:-$here/.abras-cache/linuxdeploy}
-if [[ ! -x $tool ]]; then
-  curl -sL -o "$tool" --create-dirs \
-    https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+# Cached outside dist, which is only ever the thing you upload. The tool is pinned
+# to a dated release and checked against its digest before it is executed. The old
+# `continuous` URL is a moving asset: a release run executed whatever upstream had
+# published that minute, and the AppImage it produced was then certified by
+# sha256sums and uploaded. A cached copy that fails the digest is discarded and
+# fetched again, so a stale or tampered `.abras-cache` is never executed.
+# LINUXDEPLOY=... overrides the tool (a local build) and skips the digest check.
+LINUXDEPLOY_URL=https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+LINUXDEPLOY_SHA256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+if [[ -n ${LINUXDEPLOY:-} ]]; then
+  tool=$LINUXDEPLOY
+else
+  tool=$here/.abras-cache/linuxdeploy
+  if ! { [[ -x $tool ]] && echo "$LINUXDEPLOY_SHA256  $tool" | sha256sum -c - >/dev/null 2>&1; }; then
+    rm -f "$tool"
+    curl -sSfL -o "$tool" --create-dirs "$LINUXDEPLOY_URL"
+    echo "$LINUXDEPLOY_SHA256  $tool" | sha256sum -c - ||
+      { echo "release.sh: linuxdeploy failed its pinned digest check: $tool" >&2; exit 1; }
+  fi
   chmod +x "$tool"
 fi
 # Run with dist as the working directory: linuxdeploy writes the AppImage to the CWD and

@@ -150,6 +150,7 @@ pub(crate) struct Processor {
     sabotage_sample64: bool,
     sabotage_bus_abi: bool,
     sabotage_no_reopen: bool,
+    sabotage_setup_active: bool,
 }
 
 impl Class for Processor {
@@ -198,6 +199,7 @@ impl Processor {
             sabotage_sample64: flag("ABRAS_SABOTAGE_VST3_SAMPLE64"),
             sabotage_bus_abi: flag("ABRAS_SABOTAGE_VST3_BUS_ABI"),
             sabotage_no_reopen: flag("ABRAS_SABOTAGE_VST3_NO_REOPEN"),
+            sabotage_setup_active: flag("ABRAS_SABOTAGE_VST3_SETUP_ACTIVE"),
         }
     }
 
@@ -676,6 +678,13 @@ impl IAudioProcessorTrait for Processor {
         guard(kResultFalse, || {
             if setup.is_null() {
                 return kInvalidArgument;
+            }
+            // The SDK calls `setupProcessing` in the disabled state
+            // (`[UI-thread & (Initialized | Connected)]`). Serving one while
+            // active would borrow the core against a running `process`, so the
+            // call is refused; the host must deactivate first.
+            if self.active.load(Ordering::Acquire) && !self.sabotage_setup_active {
+                return kResultFalse;
             }
             // SAFETY: `setup` is non-null (checked above) and the host owns a
             // live ProcessSetup for this call.

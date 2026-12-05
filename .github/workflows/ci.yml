@@ -59,7 +59,34 @@ jobs:
       # CPU fallback branches. Live GPU parity runs in abras-verify on real hardware.
       - run: cargo clippy --locked --workspace --all-targets --features cuda -- -D warnings
       - run: cargo build --locked --release --workspace
+      # The shipped plugin cdylibs export exactly the VST 3 and CLAP entry
+      # points. A wrong-platform entry or a leaked symbol is a host-gating
+      # regression; check the built artifacts, not the source cfg.
+      - name: Shell export surface (Linux)
+        run: |
+          check() {
+            file=$1
+            expected=$2
+            got=$(nm -D --defined-only "$file" | awk '{print $3}' | grep -v '^$' | sort)
+            if [ "$got" != "$expected" ]; then
+              printf '%s exports:\n%s\nexpected:\n%s\n' "$file" "$got" "$expected" >&2
+              exit 1
+            fi
+            printf '%s: %s\n' "$file" "$(printf '%s' "$got" | tr '\n' ' ')"
+          }
+          check target/release/libabras_relay_vst3.so "$(printf 'GetPluginFactory\nModuleEntry\nModuleExit')"
+          check target/release/libabras_relay_clap.so "$(printf 'clap_entry')"
       - run: cargo test --locked --workspace --features test-support
+      # `host_smoke` is the only test that loads the shipped cdylib through the
+      # real dynamic-library boundary. Nightly cargo emits that artifact under
+      # <target>/<profile>/build/<package>/<hash>/out/, not next to the test
+      # binary, so run it once from an empty target dir: this proves the
+      # resolver works on a cold checkout, not only on a developer's prebuilt
+      # tree. A missing artifact stays a hard failure, never a skip.
+      - name: host_smoke from a clean target dir
+        run: cargo test --locked -p abras-relay-vst3 --test host_smoke
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/abras-clean-target
       # The private-server test is #[ignore]d because it starts its own daemon:
       # the workspace suite lists it as ignored instead of silently skipping it.
       # Run it explicitly here; under --ignored a missing daemon is a hard
@@ -260,6 +287,26 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 binutils-mingw-w64-x86-64
       - run: cargo build --locked --release --target x86_64-pc-windows-gnu --workspace --exclude abras-pipewire
+      # Same export-surface check as the Linux job, on the PE artifacts this
+      # target ships: the VST 3 DLL exports InitDll/ExitDll/GetPluginFactory and
+      # nothing from the Linux or macOS entry family, and the CLAP DLL exports
+      # only clap_entry.
+      - name: Shell export surface (Windows)
+        run: |
+          check() {
+            dll=$1
+            expected=$2
+            got=$(x86_64-w64-mingw32-objdump -p "$dll" \
+              | sed -n '/\[Ordinal\/Name Pointer\] Table/,/^$/p' \
+              | awk '$1 == "[" {print $NF}' | sort)
+            if [ "$got" != "$expected" ]; then
+              printf '%s exports:\n%s\nexpected:\n%s\n' "$dll" "$got" "$expected" >&2
+              exit 1
+            fi
+            printf '%s: %s\n' "$dll" "$(printf '%s' "$got" | tr '\n' ' ')"
+          }
+          check target/x86_64-pc-windows-gnu/release/abras_relay_vst3.dll "$(printf 'ExitDll\nGetPluginFactory\nInitDll')"
+          check target/x86_64-pc-windows-gnu/release/abras_relay_clap.dll "$(printf 'clap_entry')"
       # Same guard as the release script, on the binaries this target actually ships,
       # with the same symbol attribution: rustc links compiler-builtins' libm fma shim
       # (`#[target_feature(enable = "fma")]`), and abras-scan's JXL decode crates

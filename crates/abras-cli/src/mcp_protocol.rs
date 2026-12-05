@@ -15,7 +15,7 @@
 //! | `shutdown` | — (reply is the snapshot, then exit 0)      |
 //! | `set_xtc`  | `span_deg`,`dist_m`,`reg_beta`,`bass_hz`    |
 //!
-//! `set_xtc` is specified in `docs/handoffs/daemon-lifecycle-xtc-2026-12-04.md`
+//! `set_xtc` is specified in `docs/design/daemon-lifecycle-xtc-2026-12-04.md`
 //! §2.2: four required numbers, a document rather than a delta. The bounds
 //! checked here (finite, span 1..=60, dist 0.2..=4.0, reg 0..=10, bass >= 0)
 //! are the parse-time bounds the daemon applies before it builds the

@@ -337,6 +337,33 @@ fn profile_knob_drop_sabotage() -> bool {
     false
 }
 
+/// `ABRAS_SABOTAGE_PROFILE_ENGINE_EXTENSION_DROP=1` omits the expressible
+/// `engine.vbe`/`engine.retinex`/`engine.ambisonic_routing` blocks from a fresh
+/// save; `profile_save_records_the_engine_extension_blocks` goes red under it.
+#[cfg(test)]
+fn profile_engine_extension_drop_sabotage() -> bool {
+    sabotage_flag("ABRAS_SABOTAGE_PROFILE_ENGINE_EXTENSION_DROP")
+}
+
+/// Production stub: never sabotaged outside test builds.
+#[cfg(not(test))]
+fn profile_engine_extension_drop_sabotage() -> bool {
+    false
+}
+
+/// `ABRAS_SABOTAGE_XTC_KNOB_ORPHAN_FLAGS=1` accepts `--xtc-*` knobs without
+/// `--xtc`/`--xtc-stereo`; `xtc_knobs_without_the_mode_are_refused` goes red.
+#[cfg(test)]
+fn sabotage_xtc_knob_orphan_flags() -> bool {
+    sabotage_flag("ABRAS_SABOTAGE_XTC_KNOB_ORPHAN_FLAGS")
+}
+
+/// Production stub: never sabotaged outside test builds.
+#[cfg(not(test))]
+fn sabotage_xtc_knob_orphan_flags() -> bool {
+    false
+}
+
 // Form C: the reader and its literal exist only in unit-test and `test-support`
 // builds. Contracts that spawn this binary must be built with
 // `-p abras-cli --features test-support`.
@@ -645,21 +672,23 @@ mod cli_def {
         pub xtc_stereo: bool,
 
         /// XTC speaker half-span in degrees (default 20; narrower spans keep the
-        /// clean-separation band higher).
+        /// clean-separation band higher). Requires `--xtc` or `--xtc-stereo`.
         #[arg(long, value_parser = parse_xtc_span_deg)]
         pub xtc_span_deg: Option<f64>,
 
         /// XTC speaker distance from the head centre in metres (default 0.9).
+        /// Requires `--xtc` or `--xtc-stereo`.
         #[arg(long, value_parser = parse_xtc_dist_m)]
         pub xtc_dist_m: Option<f64>,
 
         /// XTC Tikhonov regularization relative to the largest singular value
-        /// (default 0.02).
+        /// (default 0.02). Requires `--xtc` or `--xtc-stereo`.
         #[arg(long, value_parser = parse_xtc_reg_beta)]
         pub xtc_reg_beta: Option<f64>,
 
         /// XTC Linkwitz-Riley 4th-order bass-bypass crossover in Hz (default 120;
-        /// 0 runs the XTC filters over the full band).
+        /// 0 runs the XTC filters over the full band). Requires `--xtc` or
+        /// `--xtc-stereo`.
         #[arg(long, value_parser = parse_xtc_bass_hz)]
         pub xtc_bass_hz: Option<f64>,
 
@@ -1215,7 +1244,12 @@ mod cli_def {
         /// sidecar. The sidecar references the SOFA/mesh/room assets in place and
         /// records their sha256; no audio is baked. Without input files it writes
         /// and exits; with input it is written after a successful render and
-        /// describes exactly what produced the output.
+        /// describes exactly what produced the output. The engine extension
+        /// blocks the schema can express (`engine.vbe`, `engine.retinex`,
+        /// `engine.ambisonic_routing`) are recorded from the flags. XTC is a
+        /// render mode, not an engine block: `--xtc`/`--xtc-stereo` cannot be
+        /// combined with a save, and an XTC knob without its mode is refused; a
+        /// loaded `engine.xtc` block is preserved on re-save.
         #[arg(long, value_name = "FILE")]
         pub profile_save: Option<PathBuf>,
 
@@ -2623,9 +2657,41 @@ impl Cli {
         Ok(())
     }
 
+    /// The XTC knobs are not a mode by themselves: without `--xtc`/`--xtc-stereo`
+    /// the canceller never runs, and the standalone verbs (`--profile-save`,
+    /// `--hesuvi-out`, `--caps`, …) return before the render path's guard would
+    /// see them, so they used to be parsed, validated and silently dropped.
+    /// `main` calls this before any dispatch, and [`Cli::render_cfg`] repeats it
+    /// so a directly-built configuration (and the profile save path) cannot
+    /// accept the pair either.
+    ///
+    /// SABOTAGE (env-gated, test-only): `ABRAS_SABOTAGE_XTC_KNOB_ORPHAN_FLAGS`
+    /// restores the old silent acceptance so the refusal test can be shown red.
+    fn validate_xtc_knob_mode(&self) -> Result<(), String> {
+        if !self.xtc
+            && !self.xtc_stereo
+            && (self.xtc_span_deg.is_some()
+                || self.xtc_dist_m.is_some()
+                || self.xtc_reg_beta.is_some()
+                || self.xtc_bass_hz.is_some())
+            && !sabotage_xtc_knob_orphan_flags()
+        {
+            return Err(
+                "--xtc-span-deg/--xtc-dist-m/--xtc-reg-beta/--xtc-bass-hz configure the XTC \
+                 stage and need --xtc or --xtc-stereo"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Translate the command line into the render configuration.
     pub fn render_cfg(&self) -> Result<RenderCfg, String> {
         self.validate_bridge_input()?;
+        // The XTC knobs are not a mode: with the canceller off nothing reads
+        // them, so a configuration that would accept them is refused here as
+        // well as in `main` (the standalone save path calls this directly).
+        self.validate_xtc_knob_mode()?;
         // The routing is a property of the bus input, not a global render
         // switch: silently accepting it on a speaker-bed render would claim a
         // decision the pipeline never reads.
@@ -3232,6 +3298,14 @@ fn main() -> ExitCode {
     {
         return fail(&e);
     }
+    // The XTC knobs are not a mode by themselves, and the standalone verbs
+    // below return before the render path's guard: refuse them before any
+    // dispatch, so `--profile-save --xtc-span-deg …` cannot exit 0 while
+    // silently dropping the knob. Runs after `profile::apply` because a loaded
+    // `engine.xtc` block supplies the mode the knobs belong to.
+    if let Err(e) = cli.validate_xtc_knob_mode() {
+        return fail(&e);
+    }
     // `--profile-save` with no input writes the effective configuration and
     // exits: no ffmpeg, no render, same shape as `--sofa-out`. With input the
     // sidecar is written after a successful batch instead.
@@ -3421,20 +3495,6 @@ fn main() -> ExitCode {
     }
 
     let caps = probe_caps(&tools);
-    // The XTC knobs are not a mode by themselves: without --xtc/--xtc-stereo
-    // they would be parsed, validated and then silently ignored.
-    if !cli.xtc
-        && !cli.xtc_stereo
-        && (cli.xtc_span_deg.is_some()
-            || cli.xtc_dist_m.is_some()
-            || cli.xtc_reg_beta.is_some()
-            || cli.xtc_bass_hz.is_some())
-    {
-        return fail(
-            "--xtc-span-deg/--xtc-dist-m/--xtc-reg-beta/--xtc-bass-hz configure the XTC \
-             stage and need --xtc or --xtc-stereo",
-        );
-    }
     if cli.xtc || cli.xtc_stereo {
         return xtc_render_files(&cli, &tools, &caps);
     }
@@ -6579,23 +6639,9 @@ fn warn_moved(items: &[Item]) {
 
 fn println_plan(plan: &Plan, json: bool) {
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "source": plan.info,
-                // Legacy bed projection, kept for existing consumers.
-                "order": plan.order.iter().map(|s| s.name()).collect::<Vec<_>>(),
-                // Full order actually rendered, heights included.
-                "order_speakers": plan.order_speakers.iter().map(|s| s.name()).collect::<Vec<_>>(),
-                "mask": format!("0x{:04x}", plan.mask),
-                "working_rate": plan.working_rate,
-                "input_stage": plan.stage.label(),
-                "chain": plan.chain,
-                "decode_cmd": plan.input_args,
-                "encode_cmd": plan.encode_cmd,
-                "warnings": plan.warnings,
-            })
-        );
+        // The object itself is `Plan::json`, so the dry-run shape is pinned by
+        // the plan's unit test instead of being assembled at the print site.
+        println!("{}", plan.json());
         return;
     }
     println!("  {} -> stereo", plan.info.describe());
@@ -6604,6 +6650,16 @@ fn println_plan(plan: &Plan, json: bool) {
         abras_core::mask::format_layout(&plan.order_speakers),
         plan.mask
     );
+    // The bed the DSP and speaker renderer run on, when the upmixer supplies
+    // one; outside that path it is the input order the `layout:` line above
+    // already names.
+    if plan.dsp_mask != plan.mask {
+        println!(
+            "  bed:    {} (mask 0x{:04x})",
+            abras_core::mask::format_layout(&plan.dsp_order),
+            plan.dsp_mask
+        );
+    }
     println!("  stage:  {}", plan.stage.label());
     // `loss_chain` already numbers its steps (the report and the GUI print the
     // same strings), so numbering here would give "1. 1. decode".
@@ -10170,6 +10226,51 @@ mod profile {
             }
         }
         engine.insert("layout".to_string(), Value::String("stereo".to_string()));
+        // The engine extension blocks the bundle can express. A fresh save from
+        // flags used to write only mode/plus_cfg/sample_rate_hz/layout, so a
+        // profile saved from `--vbe --retinex …` silently lost those stages on
+        // the next load. SABOTAGE (env-gated, test-only): the drop switch makes
+        // `profile_save_records_the_engine_extension_blocks` go red.
+        if !profile_engine_extension_drop_sabotage() {
+            if cli.vbe {
+                engine.insert(
+                    "vbe".to_string(),
+                    serde_json::to_value(cfg.vbe)
+                        .map_err(|e| format!("cannot serialize VbeCfg: {e}"))?,
+                );
+            }
+            if cli.retinex {
+                engine.insert(
+                    "retinex".to_string(),
+                    serde_json::to_value(cfg.retinex)
+                        .map_err(|e| format!("cannot serialize RetinexCfg: {e}"))?,
+                );
+            }
+            // The bus input is stated only through `engine.ambisonic_routing`;
+            // `auto` is the render default and projects to no bus selection, so
+            // it cannot carry `--input-ambisonic` through a save. Refuse rather
+            // than write a sidecar that loses the bus on the next load.
+            let expressible_route = match cli.ambisonic_routing {
+                Some(AmbisonicRouting::Hoa7Binaural) => Some(AmbisonicRouting::Hoa7Binaural),
+                Some(AmbisonicRouting::BedAuto) => Some(AmbisonicRouting::BedAuto),
+                _ => None,
+            };
+            if cli.input_ambisonic && expressible_route.is_none() {
+                return Err(
+                    "--profile-save cannot record `--input-ambisonic` with the default \
+                     (`auto`) routing: the bundle states the bus input through \
+                     `engine.ambisonic_routing`, so name `--ambisonic-routing hoa7` or \
+                     `--ambisonic-routing bed-auto`"
+                        .to_string(),
+                );
+            }
+            if let Some(routing) = expressible_route {
+                engine.insert(
+                    "ambisonic_routing".to_string(),
+                    Value::String(routing.as_str().to_string()),
+                );
+            }
+        }
         doc.insert("engine".to_string(), Value::Object(engine));
 
         let mut head = doc
@@ -14839,6 +14940,126 @@ end_header\n\
         assert_eq!(
             doc["engine"]["plus_cfg"]["cuda_tensor_precision"],
             "fp8-e4m3"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A fresh `--profile-save` from flags must record every engine extension
+    /// block the `abras-profile/2` schema can express. It used to write only
+    /// `mode`/`plus_cfg`/`sample_rate_hz`/`layout`, so `--vbe --retinex
+    /// --input-ambisonic …` exited 0 and the next load silently dropped them.
+    #[test]
+    fn profile_save_records_the_engine_extension_blocks() {
+        let dir = profile_tmp_dir("engine-extensions");
+        let sidecar = dir.join("saved.json");
+        let cli = parse_cli(&[
+            "--profile-save",
+            sidecar.to_str().unwrap(),
+            "--vbe",
+            "--vbe-freq",
+            "90",
+            "--vbe-amount",
+            "0.25",
+            "--retinex",
+            "--retinex-intensity",
+            "0.5",
+            "--input-ambisonic",
+            "--ambisonic-routing",
+            "bed-auto",
+        ]);
+        // SABOTAGE: ABRAS_SABOTAGE_PROFILE_ENGINE_EXTENSION_DROP=1 goes red.
+        profile::save(&cli, &sidecar).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
+        let engine = doc["engine"].as_object().expect("engine object");
+        assert_eq!(engine["vbe"]["enable"], true, "engine.vbe: {engine:?}");
+        assert_eq!(engine["vbe"]["cutoff_hz"], 90.0, "engine.vbe: {engine:?}");
+        assert_eq!(engine["vbe"]["amount"], 0.25, "engine.vbe: {engine:?}");
+        assert_eq!(
+            engine["retinex"]["enable"], true,
+            "engine.retinex: {engine:?}"
+        );
+        assert_eq!(
+            engine["retinex"]["intensity"], 0.5,
+            "engine.retinex: {engine:?}"
+        );
+        assert_eq!(
+            engine["ambisonic_routing"], "bed-auto",
+            "engine.ambisonic_routing: {engine:?}"
+        );
+
+        // The sidecar is the configuration: loading it projects exactly the
+        // render parameters the flags produced, not a subset.
+        let saved_cfg = cli.render_cfg().unwrap();
+        let mut loaded = parse_cli(&["--profile-load", sidecar.to_str().unwrap(), "x.wav"]);
+        profile::apply(&mut loaded).unwrap();
+        assert_eq!(loaded.render_cfg().unwrap(), saved_cfg);
+
+        // `--input-ambisonic` with the default `auto` routing has no engine
+        // key: refuse it instead of writing a profile that loses the bus.
+        let bare = parse_cli(&[
+            "--profile-save",
+            sidecar.to_str().unwrap(),
+            "--input-ambisonic",
+        ]);
+        let err = profile::save(&bare, &sidecar).unwrap_err();
+        assert!(
+            err.contains("--input-ambisonic") && err.contains("--ambisonic-routing"),
+            "{err}"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The XTC knobs configure the canceller and are not a mode: without
+    /// `--xtc`/`--xtc-stereo` they are refused before any early return, and
+    /// the save path cannot record XTC (it is a render mode, not an engine
+    /// block).
+    #[test]
+    fn xtc_knobs_without_the_mode_are_refused() {
+        // The render translation is the shared contract every direct caller
+        // uses (`--profile-save` included) ...
+        // SABOTAGE: ABRAS_SABOTAGE_XTC_KNOB_ORPHAN_FLAGS=1 goes red.
+        let cli = parse_cli(&["--xtc-span-deg", "17.5", "x.wav"]);
+        let err = cli.render_cfg().unwrap_err();
+        assert!(err.contains("--xtc-span-deg"), "{err}");
+        assert!(err.contains("--xtc or --xtc-stereo"), "{err}");
+
+        // ... and the standalone save path refuses before writing a sidecar.
+        let dir = profile_tmp_dir("xtc-knob-orphan");
+        let sidecar = dir.join("saved.json");
+        let cli = parse_cli(&[
+            "--profile-save",
+            sidecar.to_str().unwrap(),
+            "--xtc-bass-hz",
+            "0",
+        ]);
+        let err = profile::save(&cli, &sidecar).unwrap_err();
+        assert!(err.contains("--xtc-bass-hz"), "{err}");
+        assert!(!sidecar.exists(), "a refused save must not leave a sidecar");
+
+        // A knob with its mode is the documented pair.
+        parse_cli(&["--xtc", "--xtc-span-deg", "17.5", "x.wav"])
+            .render_cfg()
+            .unwrap();
+        parse_cli(&["--xtc-stereo", "--xtc-bass-hz", "0", "x.wav"])
+            .render_cfg()
+            .unwrap();
+
+        // The chosen contract: XTC is a render mode, so `--xtc*` stays
+        // exclusive with `--profile-save` (documented on the save flag).
+        assert!(
+            cli_command()
+                .try_get_matches_from(["abras", "--xtc", "--profile-save", "x.json"])
+                .is_err(),
+            "--xtc and --profile-save are two modes"
+        );
+        assert!(
+            cli_command()
+                .try_get_matches_from(["abras", "--xtc-stereo", "--profile-save", "x.json"])
+                .is_err(),
+            "--xtc-stereo and --profile-save are two modes"
         );
 
         let _ = std::fs::remove_dir_all(dir);

@@ -7,6 +7,9 @@
 //! can be configured busy, rate-limited, or to drop the first PCM session to
 //! exercise reconnection.
 
+// The mock speaks Unix sockets; on Windows this module is empty and the test
+// targets that use it are `#![cfg(unix)]`-gated.
+#![cfg(unix)]
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
@@ -290,7 +293,9 @@ impl MockRelay {
 
     /// Report `session_id` on every following stats/meter event.
     pub fn set_event_session_id(&self, session_id: u64) {
-        self.stats.event_session_id.store(session_id, Ordering::Relaxed);
+        self.stats
+            .event_session_id
+            .store(session_id, Ordering::Relaxed);
     }
 
     /// Report `queued_frames` on every following stats event.

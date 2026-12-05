@@ -111,7 +111,7 @@ outside the measured range hold the edge value rather than extrapolating.
   `parse_squiglink_tsv`; a comma CSV selected under the Squiglink source is
   refused with the shape message.
 - **"Fiik" could not be verified as a measurement source.** The name appears only
-  in the roadmap's HyprEQ port note (`roadmap-temp-2026-11-28.md:2467`) and used
+  in the roadmap's HyprEQ port note (2026-11-28 working record, line 2467) and used
   to appear in the core docstring. Web searches return an electric-scooter
   manufacturer and unrelated projects; no public FR database was found. The
   selector therefore does not name it. The CSV parser is format-driven and

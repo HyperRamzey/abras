@@ -30,7 +30,7 @@
 // default 128-level recursion limit now that `render_demo` carries the room,
 // mastering, upmix, XTC, ambisonic, measured-head, enhancement and conversion
 // flag groups.
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 use clap::Parser;
 use serde_json::{Value, json};
@@ -2372,8 +2372,9 @@ impl Server {
         };
         let artifact_present = match &artifact {
             Some((path, false)) => path.is_file(),
-            Some((path, true)) => std::fs::read_dir(path)
-                .is_ok_and(|mut entries| entries.next().is_some()),
+            Some((path, true)) => {
+                std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+            }
             None => true,
         };
         // SABOTAGE (unit-only): `ABRAS_SABOTAGE_MCP_SCAN_SKIP_ARTIFACT` accepts
@@ -2509,6 +2510,9 @@ impl Server {
                 "ir_maxp",
                 "order",
                 "stream",
+                "threads",
+                "block",
+                "queue",
                 "sha256",
                 "json",
                 "xtc",
@@ -2711,12 +2715,7 @@ impl Server {
             keys.iter()
                 .any(|key| arguments.get(*key).is_some_and(|value| !value.is_null()))
         };
-        let xtc_knobs = any_present(&[
-            "xtc_span_deg",
-            "xtc_dist_m",
-            "xtc_reg_beta",
-            "xtc_bass_hz",
-        ]);
+        let xtc_knobs = any_present(&["xtc_span_deg", "xtc_dist_m", "xtc_reg_beta", "xtc_bass_hz"]);
         let vbass_knobs = any_present(&[
             "vbass_cutoff",
             "vbass_amount",
@@ -3036,6 +3035,8 @@ impl Server {
         }
         // Wave C bare switches.
         for (on, name) in [
+            (xtc, "--xtc"),
+            (xtc_stereo, "--xtc-stereo"),
             (input_ambisonic, "--input-ambisonic"),
             (masked_magls, "--masked-magls"),
             (vbass, "--vbass"),
@@ -3082,6 +3083,9 @@ impl Server {
             &[
                 ("level", "--level"),
                 ("stream", "--stream"),
+                ("threads", "--threads"),
+                ("block", "--block"),
+                ("queue", "--queue"),
                 ("ir_minp", "--ir-minp"),
                 ("ir_maxp", "--ir-maxp"),
                 ("vbe_harmonics", "--vbe-harmonics"),
@@ -3516,10 +3520,25 @@ impl Server {
                 .collect()
         };
         if action == "probe" {
-            // `--bridge-probe --json` prints one pretty-printed object; a
-            // future CLI that prints something else must not fail the tool, so
-            // an unparseable report falls back to null plus the raw tail.
-            let report: Value = serde_json::from_str(run.stdout.trim()).unwrap_or(Value::Null);
+            // `--bridge-probe --json` prints one pretty-printed object, but the
+            // plugin host banners its loaded bridges on stdout first. Parse
+            // from the first line that opens the object. A future CLI that
+            // prints something else must not fail the tool, so an unparseable
+            // report falls back to null plus the raw tail.
+            let report: Value = run
+                .stdout
+                .lines()
+                .position(|line| line.trim_start().starts_with('{'))
+                .and_then(|start| {
+                    let object = run
+                        .stdout
+                        .lines()
+                        .skip(start)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    serde_json::from_str(object.trim()).ok()
+                })
+                .unwrap_or(Value::Null);
             return Ok(json!({
                 "ok": true,
                 "action": action,
@@ -3533,7 +3552,11 @@ impl Server {
         }
         let scan_dir = out_dir
             .clone()
-            .or_else(|| input.as_ref().and_then(|path| path.parent().map(Path::to_path_buf)))
+            .or_else(|| {
+                input
+                    .as_ref()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
             .unwrap_or_else(|| PathBuf::from("."));
         let skip = input.clone().unwrap_or_else(|| PathBuf::from("\0"));
         let artifacts: Vec<String> = rendered_outputs(&scan_dir, &skip)
@@ -3586,8 +3609,12 @@ impl Server {
         })?;
         let timeout = std::time::Duration::from_secs(60);
         let caps = (self.runner)(&program, &["--caps".to_string()], timeout, &mut |_| {})?;
-        let devices =
-            (self.runner)(&program, &["--list-devices".to_string()], timeout, &mut |_| {})?;
+        let devices = (self.runner)(
+            &program,
+            &["--list-devices".to_string()],
+            timeout,
+            &mut |_| {},
+        )?;
         Ok(json!({
             "ok": true,
             "program": program.display().to_string(),
@@ -3630,7 +3657,8 @@ impl Server {
         let wav = match supplied {
             Some(path) => path,
             None => {
-                let out_dir = self.resolve_out_path(arguments, "out", || default_render_out(self))?;
+                let out_dir =
+                    self.resolve_out_path(arguments, "out", || default_render_out(self))?;
                 let input_dir = out_dir.join("in");
                 if let Err(error) = std::fs::create_dir_all(&input_dir) {
                     return Err(ToolError::new(
@@ -5647,6 +5675,26 @@ fn tool_definitions() -> Value {
                                         \"FL,FR,FC,LFE,BL,BR,SL,SR\".",
                     },
                     "stream": { "type": "integer", "minimum": 0 },
+                    "threads": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1024,
+                        "description": "Files rendered at once (--threads, -j); the CLI \
+                                        clamps to the logical CPU count.",
+                    },
+                    "block": {
+                        "type": "integer",
+                        "minimum": 64,
+                        "maximum": 1048576,
+                        "description": "Frames per processing block (--block, default 4096).",
+                    },
+                    "queue": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1024,
+                        "description": "Blocks in flight between decode, DSP and encode \
+                                        (--queue, default 16).",
+                    },
                     "sha256": { "type": "boolean" },
                     "json": {
                         "type": "boolean",
@@ -6315,7 +6363,11 @@ fn tool_definitions() -> Value {
                             A host with no output device reports devices.succeeded:false with the \
                             CLI's own message; the absence is the state being reported, not a \
                             tool failure.",
-            "inputSchema": { "type": "object", "additionalProperties": false },
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
             "annotations": annotations(true, false, true, false),
         },
         {
@@ -7131,29 +7183,29 @@ mod tests {
         }
         // (readOnly, destructive, idempotent, openWorld) per tool, in order.
         let hints = [
-            (true, false, true, false),  // setup_status
-            (true, false, true, false),  // setup_plan
-            (false, true, false, true),  // setup_run
-            (false, true, false, false), // scan_run
-            (false, true, false, false), // render_demo
-            (true, false, true, false),  // verify_status
-            (false, false, true, false), // daemon_start
-            (false, true, true, false),  // daemon_stop
-            (true, false, true, false),  // daemon_status
-            (false, true, true, false),  // daemon_shutdown
-            (false, false, true, false), // daemon_set_xtc
-            (false, true, false, false), // profile_create
-            (false, true, false, false), // sofa_export
-            (false, true, false, false), // hptf_bake
-            (false, true, false, false), // hptf_sweep
-            (false, true, false, false), // hesuvi_export
-            (false, true, false, false), // downstream_eq
-            (false, true, false, false), // headphone_eq
-            (false, true, false, false), // peq_export
-            (false, true, false, false), // bridge
-            (true, false, true, false),  // device_status
+            (true, false, true, false),   // setup_status
+            (true, false, true, false),   // setup_plan
+            (false, true, false, true),   // setup_run
+            (false, true, false, false),  // scan_run
+            (false, true, false, false),  // render_demo
+            (true, false, true, false),   // verify_status
+            (false, false, true, false),  // daemon_start
+            (false, true, true, false),   // daemon_stop
+            (true, false, true, false),   // daemon_status
+            (false, true, true, false),   // daemon_shutdown
+            (false, false, true, false),  // daemon_set_xtc
+            (false, true, false, false),  // profile_create
+            (false, true, false, false),  // sofa_export
+            (false, true, false, false),  // hptf_bake
+            (false, true, false, false),  // hptf_sweep
+            (false, true, false, false),  // hesuvi_export
+            (false, true, false, false),  // downstream_eq
+            (false, true, false, false),  // headphone_eq
+            (false, true, false, false),  // peq_export
+            (false, true, false, false),  // bridge
+            (true, false, true, false),   // device_status
             (false, false, false, false), // monitor_run
-            (true, false, true, false),  // daemon_plan
+            (true, false, true, false),   // daemon_plan
         ];
         for (tool, (read_only, destructive, idempotent, open_world)) in tools.iter().zip(hints) {
             assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{tool}");
@@ -8143,6 +8195,8 @@ mod tests {
         std::fs::create_dir_all(repo.join("target-v3/release")).expect("release dir");
         std::fs::write(repo.join("target-v3/release/abras"), b"fake").expect("fake abras");
         std::fs::write(repo.join("target-v3/release/abras-scan"), b"fake").expect("fake scan");
+        std::fs::write(repo.join("target-v3/release/abras-pipewire"), b"fake")
+            .expect("fake pipewire daemon");
         repo
     }
 
@@ -8975,6 +9029,21 @@ mod tests {
         })
     }
 
+    /// A fake render that writes one WAV into the `--out-dir` directory, so
+    /// `render_demo`'s artifact check is satisfied without a real renderer.
+    fn render_output_runner(calls: RecordedCalls) -> Box<ProgramRunner> {
+        recording_runner(calls, |_program, args| {
+            let dir = PathBuf::from(flag_value(args, "--out-dir").expect("--out-dir"));
+            std::fs::create_dir_all(&dir).expect("render out dir");
+            std::fs::write(dir.join("render.wav"), b"wav").expect("render output");
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        })
+    }
+
     /// `sofa_export` forwards the mesh (absolute), the output and the grid
     /// size, and reports the file the action wrote.
     #[test]
@@ -9349,6 +9418,692 @@ mod tests {
             .expect_err("a failed export must be an error");
         assert_eq!(error.code, "command_failed");
         assert_eq!(error.detail["stderr_tail"], json!("target refused"));
+    }
+
+    // ---------------------------------------------------------------------
+    // Wave C: render_demo's XTC/ambisonic/head, enhancement and conversion
+    // groups; the bridge, device_status, monitor_run and daemon_plan tools;
+    // scan_run's ear-graft and HUTUBS groups. Every child is scripted.
+    // ---------------------------------------------------------------------
+
+    /// The XTC group reaches the CLI verbatim, and `render_flags` returns it.
+    #[test]
+    fn render_demo_forwards_the_xtc_group() {
+        let repo = installed_repo("render-xtc");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let server = server_in(repo, true).with_runner(render_output_runner(calls.clone()));
+        let value = server
+            .render_demo(
+                &json!({
+                    "out": "render-xtc-out",
+                    "xtc": true,
+                    "xtc_span_deg": 18.0,
+                    "xtc_dist_m": 1.1,
+                    "xtc_reg_beta": 0.03,
+                    "xtc_bass_hz": 140.0
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("xtc render");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--xtc"), "{args:?}");
+        assert_eq!(flag_value(args, "--xtc-span-deg"), Some("18"));
+        assert_eq!(flag_value(args, "--xtc-dist-m"), Some("1.1"));
+        assert_eq!(flag_value(args, "--xtc-reg-beta"), Some("0.03"));
+        assert_eq!(flag_value(args, "--xtc-bass-hz"), Some("140"));
+    }
+
+    /// A supplied input renders instead of the demo tone, and the ambisonic,
+    /// measured-head and GPU-precision flags are forwarded.
+    #[test]
+    fn render_demo_forwards_the_bus_head_and_precision_group() {
+        let repo = installed_repo("render-head");
+        std::fs::write(repo.join("bus.wav"), b"bus").expect("bus input");
+        std::fs::write(repo.join("head.sofa"), b"sofa").expect("head");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let server = server_in(repo.clone(), true).with_runner(render_output_runner(calls.clone()));
+        let value = server
+            .render_demo(
+                &json!({
+                    "out": "render-head-out",
+                    "input": "bus.wav",
+                    "input_ambisonic": true,
+                    "ambisonic_routing": "hoa7",
+                    "sofa": "head.sofa",
+                    "sofa_itd_radius_mm": 92.5,
+                    "sofa_source_radius_mm": 90.0,
+                    "masked_magls": true,
+                    "cuda_precision": "fp8"
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("bus render");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(
+            value["input"],
+            json!(repo.join("bus.wav").display().to_string())
+        );
+        let args = &calls.lock().expect("calls")[0].1;
+        assert_eq!(args[0], repo.join("bus.wav").display().to_string());
+        assert!(
+            args.iter().any(|arg| arg == "--input-ambisonic"),
+            "{args:?}"
+        );
+        assert_eq!(flag_value(args, "--ambisonic-routing"), Some("hoa7"));
+        assert_eq!(
+            flag_value(args, "--sofa"),
+            Some(repo.join("head.sofa").display().to_string().as_str())
+        );
+        assert_eq!(flag_value(args, "--sofa-itd-radius-mm"), Some("92.5"));
+        assert_eq!(flag_value(args, "--sofa-source-radius-mm"), Some("90"));
+        assert!(args.iter().any(|arg| arg == "--masked-magls"), "{args:?}");
+        assert_eq!(flag_value(args, "--cuda-precision"), Some("fp8"));
+    }
+
+    /// Every mastering-tail enhancement group is forwarded, knob by knob.
+    #[test]
+    fn render_demo_forwards_the_enhancement_groups() {
+        let repo = installed_repo("render-enhance");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let server = server_in(repo, true).with_runner(render_output_runner(calls.clone()));
+        let value = server
+            .render_demo(
+                &json!({
+                    "out": "render-enh-out",
+                    "vbass": true,
+                    "vbass_cutoff": 90.0,
+                    "vbass_amount": 0.5,
+                    "detail": true,
+                    "detail_tilt": 2.5,
+                    "unmask": true,
+                    "unmask_max_db": 5.0,
+                    "vbe": true,
+                    "vbe_harmonics": 5,
+                    "vbe_comp_ratio": 4.0,
+                    "retinex": true,
+                    "retinex_intensity": 0.4,
+                    "assess": "studio-monitor"
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("enhancement render");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        let args = &calls.lock().expect("calls")[0].1;
+        for flag in ["--vbass", "--detail", "--unmask", "--vbe", "--retinex"] {
+            assert!(
+                args.iter().any(|arg| arg == flag),
+                "{flag} missing: {args:?}"
+            );
+        }
+        assert_eq!(flag_value(args, "--vbass-cutoff"), Some("90"));
+        assert_eq!(flag_value(args, "--vbass-amount"), Some("0.5"));
+        assert_eq!(flag_value(args, "--detail-tilt"), Some("2.5"));
+        assert_eq!(flag_value(args, "--unmask-max-db"), Some("5"));
+        assert_eq!(flag_value(args, "--vbe-harmonics"), Some("5"));
+        assert_eq!(flag_value(args, "--vbe-comp-ratio"), Some("4"));
+        assert_eq!(flag_value(args, "--retinex-intensity"), Some("0.4"));
+        assert_eq!(flag_value(args, "--assess"), Some("studio-monitor"));
+    }
+
+    /// The conversion/IO group is forwarded: depth, dither, IR convolution,
+    /// channel order, rate, hashing and the JSON report.
+    #[test]
+    fn render_demo_forwards_the_conversion_group() {
+        let repo = installed_repo("render-io");
+        std::fs::write(repo.join("ir.wav"), b"ir").expect("ir");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let server = server_in(repo, true).with_runner(render_output_runner(calls.clone()));
+        let value = server
+            .render_demo(
+                &json!({
+                    "out": "render-io-out",
+                    "rate": 44100,
+                    "depth": "32f",
+                    "precision": 28.0,
+                    "dither": "shibata",
+                    "no_metadata": true,
+                    "resample_dither": "triangular",
+                    "resample_depth": "32f",
+                    "cheby": true,
+                    "ir": "ir.wav",
+                    "ir_norm": 2.0,
+                    "ir_wet": 1.0,
+                    "ir_dry": 0.1,
+                    "ir_length": 0.5,
+                    "ir_gtype": "rms",
+                    "ir_minp": 512,
+                    "ir_maxp": 4096,
+                    "order": "FL,FR",
+                    "threads": 4,
+                    "block": 8192,
+                    "queue": 32,
+                    "sha256": true,
+                    "json": true
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("conversion render");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        let args = &calls.lock().expect("calls")[0].1;
+        assert_eq!(flag_value(args, "--rate"), Some("44100"));
+        assert_eq!(flag_value(args, "--depth"), Some("32f"));
+        assert_eq!(flag_value(args, "--precision"), Some("28"));
+        assert_eq!(flag_value(args, "--dither"), Some("shibata"));
+        assert_eq!(flag_value(args, "--resample-dither"), Some("triangular"));
+        assert_eq!(flag_value(args, "--resample-depth"), Some("32f"));
+        assert_eq!(flag_value(args, "--ir-gtype"), Some("rms"));
+        assert_eq!(flag_value(args, "--ir-minp"), Some("512"));
+        assert_eq!(flag_value(args, "--order"), Some("FL,FR"));
+        assert_eq!(flag_value(args, "--threads"), Some("4"));
+        assert_eq!(flag_value(args, "--block"), Some("8192"));
+        assert_eq!(flag_value(args, "--queue"), Some("32"));
+        for flag in ["--no-metadata", "--cheby", "--sha256", "--json"] {
+            assert!(
+                args.iter().any(|arg| arg == flag),
+                "{flag} missing: {args:?}"
+            );
+        }
+    }
+
+    /// The new groups refuse their own contradictions in the caller's
+    /// vocabulary instead of surfacing a clap error from the child.
+    #[test]
+    fn render_demo_refuses_conflicting_and_orphan_groups() {
+        let repo = installed_repo("render-refuse");
+        let server = server_in(repo, true);
+        for (arguments, fragment) in [
+            (
+                json!({ "xtc": true, "xtc_stereo": true }),
+                "two different XTC modes",
+            ),
+            (json!({ "xtc_span_deg": 20.0 }), "need xtc or xtc_stereo"),
+            (json!({ "masked_magls": true }), "requires sofa"),
+            (json!({ "vbe_amount": 0.4 }), "parameters need"),
+            (
+                json!({ "ambisonic_routing": "hoa7" }),
+                "requires input_ambisonic",
+            ),
+            (json!({ "input_ambisonic": true }), "needs an input file"),
+        ] {
+            let error = server
+                .render_demo(&arguments, None, &mut |_| {})
+                .expect_err("a conflict must be refused");
+            assert_eq!(error.code, "invalid_argument", "{arguments}");
+            assert!(
+                error.message.contains(fragment),
+                "{arguments}: {}",
+                error.message
+            );
+        }
+    }
+
+    /// `bridge probe` parses the CLI's JSON report and forwards `--json`.
+    #[test]
+    fn bridge_probe_returns_the_plugin_report() {
+        let repo = installed_repo("bridge-probe");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(0),
+                // The plugin host banners its bridges on stdout before the
+                // pretty-printed report, exactly as the real CLI does.
+                stdout: "harletty-dolby-bridge 0.9.0\n\n{\n  \"dir\": \"/plugins\",\n  \
+                         \"usable\": true,\n  \"plugins\": [],\n  \"codecs\": []\n}\n"
+                    .to_string(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let value = server
+            .bridge(&json!({ "action": "probe" }), None, &mut |_| {})
+            .expect("probe");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(value["report"]["usable"], json!(true));
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--bridge-probe"), "{args:?}");
+        assert!(args.iter().any(|arg| arg == "--json"), "{args:?}");
+    }
+
+    /// `bridge decode` requires exit 0 and a discovered `.bridge.wav`, and
+    /// returns the CLI's per-file report.
+    /// `ABRAS_SABOTAGE_MCP_BRIDGE_SKIP_ARTIFACT=1` accepts the missing file
+    /// and must turn this test red.
+    #[test]
+    fn bridge_decode_reports_the_written_artifact() {
+        let repo = installed_repo("bridge-decode");
+        std::fs::write(repo.join("take.thd"), b"thd").expect("take");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, args| {
+            let dir = PathBuf::from(flag_value(args, "--out-dir").expect("--out-dir"));
+            std::fs::create_dir_all(&dir).expect("bridge out");
+            std::fs::write(dir.join("take.bridge.wav"), b"wav").expect("bridge wav");
+            std::fs::write(dir.join("take.bridge.oamd.json"), b"{}").expect("sidecar");
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: "{\"source\":\"take.thd\",\"codec\":\"truehd\",\"frames\":3}\n".to_string(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let value = server
+            .bridge(
+                &json!({ "action": "decode", "input": "take.thd", "out": "bridge-dec" }),
+                None,
+                &mut |_| {},
+            )
+            .expect("decode");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        let artifacts = value["artifacts"].as_array().expect("artifacts");
+        assert_eq!(artifacts.len(), 1, "{value}");
+        assert!(
+            artifacts[0].as_str().unwrap().ends_with("take.bridge.wav"),
+            "{value}"
+        );
+        assert_eq!(value["reports"][0]["codec"], json!("truehd"));
+    }
+
+    /// A decode that exits 0 without writing a bridge file is an error.
+    #[test]
+    fn bridge_decode_requires_the_artifact() {
+        let repo = installed_repo("bridge-missing");
+        std::fs::write(repo.join("take.thd"), b"thd").expect("take");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let error = server
+            .bridge(
+                &json!({ "action": "decode", "input": "take.thd", "out": "bridge-empty" }),
+                None,
+                &mut |_| {},
+            )
+            .expect_err("a missing bridge file must be an error");
+        assert_eq!(error.code, "export_missing_artifact");
+    }
+
+    /// A bridge action that exits non-zero is `command_failed` with the child's
+    /// stderr. `ABRAS_SABOTAGE_MCP_BRIDGE_IGNORE_EXIT=1` accepts it and must
+    /// turn this test red.
+    #[test]
+    fn bridge_surfaces_a_failed_action() {
+        let repo = installed_repo("bridge-fail");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(3),
+                stdout: String::new(),
+                stderr: "error: no decodable audio in take.thd\n".to_string(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let error = server
+            .bridge(&json!({ "action": "probe" }), None, &mut |_| {})
+            .expect_err("a failed bridge action must be an error");
+        assert_eq!(error.code, "command_failed");
+        assert_eq!(
+            error.detail["stderr_tail"],
+            json!("error: no decodable audio in take.thd")
+        );
+    }
+
+    /// `bridge render` forwards the bed layout and mode, and only render may
+    /// name them.
+    #[test]
+    fn bridge_render_forwards_the_layout_and_mode() {
+        let repo = installed_repo("bridge-render");
+        std::fs::write(repo.join("take.thd"), b"thd").expect("take");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, args| {
+            let dir = PathBuf::from(flag_value(args, "--out-dir").expect("--out-dir"));
+            std::fs::create_dir_all(&dir).expect("bridge out");
+            std::fs::write(dir.join("take.bridge.9.1.6.wav"), b"wav").expect("bed wav");
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo.clone(), true).with_runner(runner);
+        let value = server
+            .bridge(
+                &json!({
+                    "action": "render",
+                    "input": "take.thd",
+                    "out": "bridge-render-out",
+                    "bridge_layout": "9.1.6",
+                    "bridge_mode": "bed"
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("render");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--bridge-render"), "{args:?}");
+        assert_eq!(flag_value(args, "--bridge-layout"), Some("9.1.6"));
+        assert_eq!(flag_value(args, "--bridge-mode"), Some("bed"));
+        // The layout/mode pair is render-only.
+        let error = server
+            .bridge(
+                &json!({
+                    "action": "decode",
+                    "input": "take.thd",
+                    "bridge_layout": "7.1.4"
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect_err("layout without render must be refused");
+        assert_eq!(error.code, "invalid_argument");
+    }
+
+    /// `device_status` reports both verbs, including a host with no device.
+    #[test]
+    fn device_status_reports_caps_and_devices() {
+        let repo = installed_repo("device-status");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, args| {
+            if args.first().is_some_and(|arg| arg == "--caps") {
+                Ok(RunOutput {
+                    status: Some(0),
+                    stdout: "ffmpeg 7.1 with libsoxr\n".to_string(),
+                    stderr: String::new(),
+                })
+            } else {
+                Ok(RunOutput {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: "no output devices found\n".to_string(),
+                })
+            }
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let value = server.device_status().expect("device status");
+        assert_eq!(value["caps"]["succeeded"], json!(true));
+        assert_eq!(value["caps"]["text"], json!("ffmpeg 7.1 with libsoxr\n"));
+        assert_eq!(value["devices"]["succeeded"], json!(false));
+        assert_eq!(value["devices"]["exit"], json!(1));
+        assert_eq!(
+            value["devices"]["stderr_tail"],
+            json!("no output devices found")
+        );
+    }
+
+    /// `monitor_run` treats the deadline kill as the contract, not a failure.
+    /// `ABRAS_SABOTAGE_MCP_MONITOR_TIMEOUT_ERROR=1` reports it as an error and
+    /// must turn this test red.
+    #[test]
+    fn monitor_run_reports_the_deadline_as_success() {
+        let repo = installed_repo("monitor-timeout");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, _args| {
+            Err(ToolError::new(
+                "timeout",
+                "abras --monitor: exceeded its 2 s deadline and was killed",
+            ))
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let value = server
+            .monitor_run(&json!({ "device": "speakers", "timeout_secs": 2 }))
+            .expect("monitor deadline");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(value["timed_out"], json!(true));
+        assert_eq!(value["device"], json!("speakers"));
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--monitor"), "{args:?}");
+        assert_eq!(flag_value(args, "--device"), Some("speakers"));
+    }
+
+    /// A device refusal is `command_failed` with the child's stderr.
+    #[test]
+    fn monitor_run_surfaces_a_refused_device() {
+        let repo = installed_repo("monitor-fail");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(2),
+                stdout: String::new(),
+                stderr: "error: no such device\n".to_string(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let error = server
+            .monitor_run(&json!({ "device": "missing", "timeout_secs": 2 }))
+            .expect_err("a refused device must be an error");
+        assert_eq!(error.code, "command_failed");
+        assert_eq!(error.detail["stderr_tail"], json!("error: no such device"));
+    }
+
+    /// The ear-graft pair replaces the capture verb and forwards every skull
+    /// and seed flag.
+    #[test]
+    fn scan_run_ear_graft_forwards_the_burst_pair() {
+        let repo = installed_repo("scan-ear");
+        std::fs::create_dir_all(repo.join("left")).expect("left burst");
+        std::fs::create_dir_all(repo.join("right")).expect("right burst");
+        std::fs::write(repo.join("left.json"), b"{}").expect("left seeds");
+        std::fs::write(repo.join("right.json"), b"{}").expect("right seeds");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, args| {
+            let out = PathBuf::from(flag_value(args, "--out").expect("--out"));
+            std::fs::write(&out, b"obj").expect("mesh");
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: "graft complete\n".to_string(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo.clone(), true).with_runner(runner);
+        let value = server
+            .scan_run(
+                &json!({
+                    "left_burst": "left",
+                    "right_burst": "right",
+                    "left_landmarks": "left.json",
+                    "right_landmarks": "right.json",
+                    "head_width_mm": 150.0,
+                    "head_height_mm": 210.0,
+                    "head_depth_mm": 200.0,
+                    "out": "scan-ear/head.obj"
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("ear graft");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(value["mode"], json!("ear-graft"));
+        assert_eq!(value["artifact_exists"], json!(true));
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(
+            !args.iter().any(|arg| arg == "--dng" || arg == "--burst"),
+            "{args:?}"
+        );
+        assert_eq!(
+            flag_value(args, "--left-burst"),
+            Some(repo.join("left").display().to_string().as_str())
+        );
+        assert_eq!(flag_value(args, "--head-width-mm"), Some("150"));
+        assert_eq!(flag_value(args, "--head-depth-mm"), Some("200"));
+        assert_eq!(
+            flag_value(args, "--left-landmarks"),
+            Some(repo.join("left.json").display().to_string().as_str())
+        );
+    }
+
+    /// The ear-graft shape is validated as one document: both bursts, all
+    /// three skull dimensions, and one seed source.
+    #[test]
+    fn scan_run_ear_graft_refuses_incomplete_documents() {
+        let repo = installed_repo("scan-ear-refuse");
+        std::fs::create_dir_all(repo.join("left")).expect("left burst");
+        std::fs::create_dir_all(repo.join("right")).expect("right burst");
+        std::fs::create_dir_all(repo.join("capture")).expect("capture");
+        std::fs::write(repo.join("capture/frame.dng"), b"dng").expect("frame");
+        let server = server_in(repo, true);
+        for (arguments, fragment) in [
+            (json!({ "left_burst": "left" }), "must be given together"),
+            (
+                json!({
+                    "left_burst": "left",
+                    "right_burst": "right",
+                    "head_width_mm": 150.0,
+                    "head_height_mm": 210.0,
+                    "head_depth_mm": 200.0
+                }),
+                "seed files or auto_landmarks",
+            ),
+            (
+                json!({ "capture": "capture", "head_width_mm": 150.0 }),
+                "require left_burst/right_burst",
+            ),
+            (
+                json!({ "capture": "capture", "left_burst": "left", "right_burst": "right" }),
+                "conflicts with the ear-graft burst pair",
+            ),
+        ] {
+            let error = server
+                .scan_run(&arguments, None, &mut |_| {})
+                .expect_err("an incomplete ear graft must be refused");
+            assert_eq!(error.code, "invalid_argument", "{arguments}");
+            assert!(
+                error.message.contains(fragment),
+                "{arguments}: {}",
+                error.message
+            );
+        }
+    }
+
+    /// `match_hutubs` alone ranks listeners and exports the ranked SOFA; the
+    /// exported file is the run's artifact.
+    #[test]
+    fn scan_run_match_hutubs_exports_the_ranked_sofa() {
+        let repo = installed_repo("scan-hutubs");
+        std::fs::write(repo.join("hutubs.csv"), b"x1,x2\n").expect("csv");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, args| {
+            let sofa = PathBuf::from(flag_value(args, "--sofa-out").expect("--sofa-out"));
+            std::fs::write(&sofa, b"sofa").expect("ranked sofa");
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: "1 pp52 12.3\n".to_string(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo.clone(), true).with_runner(runner);
+        let value = server
+            .scan_run(
+                &json!({
+                    "match_hutubs": true,
+                    "hutubs_csv": "hutubs.csv",
+                    "sofa_out": "scan-h/pp52.sofa",
+                    "top_k": 3
+                }),
+                None,
+                &mut |_| {},
+            )
+            .expect("hutubs match");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(value["mode"], json!("hutubs"));
+        assert!(
+            value["artifact"].as_str().unwrap().ends_with("pp52.sofa"),
+            "{value}"
+        );
+        assert_eq!(value["artifact_exists"], json!(true));
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--match-hutubs"), "{args:?}");
+        assert_eq!(flag_value(args, "--top-k"), Some("3"));
+        assert_eq!(
+            flag_value(args, "--hutubs-csv"),
+            Some(repo.join("hutubs.csv").display().to_string().as_str())
+        );
+    }
+
+    /// A scan that exits 0 without writing the mesh it promised is an error.
+    /// `ABRAS_SABOTAGE_MCP_SCAN_SKIP_ARTIFACT=1` accepts it and must turn this
+    /// test red.
+    #[test]
+    fn scan_run_requires_the_mesh_artifact() {
+        let repo = installed_repo("scan-artifact");
+        std::fs::create_dir_all(repo.join("capture")).expect("capture");
+        std::fs::write(repo.join("capture/frame.dng"), b"dng").expect("frame");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let error = server
+            .scan_run(&json!({ "capture": "capture" }), None, &mut |_| {})
+            .expect_err("a missing mesh must be an error");
+        assert_eq!(error.code, "export_missing_artifact");
+    }
+
+    /// `daemon_plan` returns the dry-run text and forwards the startup flags.
+    #[test]
+    fn daemon_plan_returns_the_dry_run_text() {
+        let repo = installed_repo("daemon-plan");
+        let calls: RecordedCalls = Arc::new(Mutex::new(Vec::new()));
+        let runner = recording_runner(calls.clone(), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(0),
+                stdout: "abras-pipewire configuration (dry run: no server contacted)\n  node name:      abras\n"
+                    .to_string(),
+                stderr: String::new(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let value = server
+            .daemon_plan(&json!({
+                "rate": 48000,
+                "quantum": 256,
+                "xtc": true,
+                "xtc_span_deg": 18.0,
+                "unmask": true,
+                "assess": "studio-monitor",
+                "node_name": "abras"
+            }))
+            .expect("daemon plan");
+        assert_eq!(value["ok"], json!(true), "{value}");
+        assert_eq!(value["lines"], json!(2));
+        let args = &calls.lock().expect("calls")[0].1;
+        assert!(args.iter().any(|arg| arg == "--print-config"), "{args:?}");
+        assert_eq!(flag_value(args, "--rate"), Some("48000"));
+        assert_eq!(flag_value(args, "--quantum"), Some("256"));
+        assert_eq!(flag_value(args, "--xtc-span-deg"), Some("18"));
+        assert_eq!(flag_value(args, "--node-name"), Some("abras"));
+        assert!(args.iter().any(|arg| arg == "--unmask"), "{args:?}");
+        assert_eq!(flag_value(args, "--assess"), Some("studio-monitor"));
+    }
+
+    /// A refused startup configuration is `command_failed` with the daemon's
+    /// stderr, never an empty plan.
+    #[test]
+    fn daemon_plan_surfaces_a_refused_configuration() {
+        let repo = installed_repo("daemon-plan-fail");
+        let runner = recording_runner(Arc::new(Mutex::new(Vec::new())), |_program, _args| {
+            Ok(RunOutput {
+                status: Some(2),
+                stdout: String::new(),
+                stderr: "config: --xtc is refused with --tracking\n".to_string(),
+            })
+        });
+        let server = server_in(repo, true).with_runner(runner);
+        let error = server
+            .daemon_plan(&json!({ "xtc": true, "tracking": true }))
+            .expect_err("a refused configuration must be an error");
+        assert_eq!(error.code, "command_failed");
+        assert_eq!(
+            error.detail["stderr_tail"],
+            json!("config: --xtc is refused with --tracking")
+        );
     }
 
     /// Every user-facing feature appears with one of the four detectable

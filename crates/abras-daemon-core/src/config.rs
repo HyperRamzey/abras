@@ -2895,7 +2895,6 @@ mod tests {
     /// The render parameters a `--xtc*` flag set and an `engine.xtc` block must
     /// project identically: the SinkConfig's XTC state, the derived core design
     /// config (shape, latency), and the dry-run processor line.
-    #[allow(clippy::type_complexity)]
     fn xtc_projection(
         cfg: &SinkConfig,
     ) -> (

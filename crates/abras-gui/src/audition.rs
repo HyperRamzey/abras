@@ -2911,7 +2911,7 @@ mod tests {
         );
     }
 
-    /// L8 in `docs/handoffs/daemon-lifecycle-xtc-2026-12-04.md` §1.6: a host
+    /// L8 in `docs/design/daemon-lifecycle-xtc-2026-12-04.md` §1.6: a host
     /// this GUI spawns exits on its own once the window is gone.
     /// `ABRAS_SABOTAGE_AUDIBLE_IDLE_FLAG=1` drops the pair, so this test goes
     /// red.

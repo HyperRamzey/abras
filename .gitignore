@@ -41,17 +41,6 @@ rustc-ice-*.txt
 !**/tests/**/*.flac
 
 # Internal working records: kept on disk for the agent lanes, never published.
-# New handoff records stay out of the repository by default; the design and
-# contract documents cited by code and the verifier's docs gate are tracked.
+# Design and contract documents cited by code and the verifier's docs gate are
+# tracked under docs/design/ instead.
 /docs/handoffs/*
-!/docs/handoffs/roadmap-temp-2026-11-28.md
-!/docs/handoffs/windows-relay-design-2026-12-02.md
-!/docs/handoffs/daemon-lifecycle-xtc-2026-12-04.md
-!/docs/handoffs/rt-room-design-2026-11-29.md
-!/docs/handoffs/live-pose-hoa-bus-design.md
-!/docs/handoffs/gui-atmos-hoa7-2026-12-02.md
-!/docs/handoffs/gui-atmos-714-bed-2026-12-04.md
-!/docs/handoffs/gui-eq-databases-2026-12-02.md
-!/docs/handoffs/gui-easy-mcp-buttons-2026-12-02.md
-!/docs/handoffs/gui-cli-parity-2026-12-02.md
-!/docs/handoffs/916-22-slot-design-2026-12-04.md

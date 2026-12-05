@@ -236,11 +236,9 @@ else
     AG+=('crates/abras-track-android/app/src/test/java/com/abras/track/core/Phase3ProvisioningTest.kt'); AR+=('MIT'); AW+=('Android model third-party licence test comment')
     AG+=('scripts/fetch-android-models.sh'); AR+=('MIT'); AW+=('Android model third-party licence annotations')
     AG+=('README.md'); AR+=('YuNet'); AW+=('Android model third-party licence attribution (MIT, third-party)')
-    # Working records cite third-party licences; the gate's rule is about stale
+    # Design records cite third-party licences; the gate's rule is about stale
     # first-party claims, not third-party attribution in design docs.
-    AG+=('docs/handoffs/roadmap-temp-2026-11-28.md'); AR+=('MIT'); AW+=('working record: third-party licence citations (CLAP, models)')
-    AG+=('docs/handoffs/windows-relay-design-2026-12-02.md'); AR+=('MIT'); AW+=('working record: CLAP licence citation')
-    AG+=('docs/handoffs/archive-roadmap-through-2026-12-01.md'); AR+=('MIT'); AW+=('working record: third-party licence citations')
+    AG+=('docs/design/windows-relay-design-2026-12-02.md'); AR+=('MIT'); AW+=('design record: CLAP licence citation')
     # Generated index of third-party licence obligations; every hit is a
     # third-party attribution, not a first-party claim.
     AG+=('docs/THIRD_PARTY_NOTICES.md'); AR+=('MIT'); AW+=('generated third-party licence index (third-party attribution)')

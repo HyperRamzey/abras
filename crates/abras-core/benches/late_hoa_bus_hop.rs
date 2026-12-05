@@ -1,7 +1,7 @@
 //! Hop-cost probe for [`LateHoaBusEngine`] against the 5.33 ms/hop budget.
 //!
 //! 48 kHz with a 256-sample hop is `256 / 48_000 = 5.333...` ms, the budget
-//! pinned by `docs/handoffs/live-pose-hoa-bus-design.md` §2. The probe builds
+//! pinned by `docs/design/live-pose-hoa-bus-design.md` §2. The probe builds
 //! the production-width world-space schedule (2,176 folded filters over
 //! order-7 / 64-channel HOA), a deterministic 18-slot synthetic bank (the same
 //! construction the late-bus contract fixtures use, so no external file is

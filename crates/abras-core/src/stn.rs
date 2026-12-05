@@ -217,7 +217,6 @@ struct StftMedianStage {
 }
 
 impl StftMedianStage {
-    #[allow(clippy::too_many_arguments)]
     fn new(
         n_fft: usize,
         h_half: usize,

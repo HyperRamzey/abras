@@ -180,10 +180,12 @@ impl StageSeconds {
 /// test can be shown red. Only an explicit `1`/`true` (all buckets) or a comma-separated
 /// list of `decode|room|bem|render|master|write|all` enables a bucket.
 ///
-/// Deliberately not `#[cfg(test)]`: the stage-timing contract is exercised through the
-/// shipped `abras` binary from `crates/abras-cli/tests`, where a `cfg(test)` switch in
-/// this crate would be compiled out (the same reason `batch::sabotage_flag` is un-gated).
-/// One `getenv` per file, never on the per-block path.
+/// Form C (policy §1.3): the stage-timing contract is exercised through the `abras`
+/// binary from `crates/abras-cli/tests`, which links this crate without `cfg(test)`, so
+/// that run must build the CLI with `--features test-support` (it forwards the feature
+/// to this crate). The shipped twin is a no-op. One `getenv` per file, never on the
+/// per-block path.
+#[cfg(any(test, feature = "test-support"))]
 fn zero_stage_timers(stages: &mut StageSeconds) {
     let Ok(value) = std::env::var("ABRAS_SABOTAGE_STAGE_TIMER_ZERO") else {
         return;
@@ -210,6 +212,12 @@ fn zero_stage_timers(stages: &mut StageSeconds) {
             _ => {}
         }
     }
+}
+
+/// Release twin: a gate build never zeroes a stage bucket.
+#[cfg(not(any(test, feature = "test-support")))]
+fn zero_stage_timers(stages: &mut StageSeconds) {
+    let _ = stages;
 }
 
 /// What happened to one file, for the report, the log and the GUI.
@@ -1681,6 +1689,15 @@ sabotage_leg!(
     /// renderer runs. The plan-versus-tap test must fail under it.
     sabotage_plan_source_order,
     "ABRAS_SABOTAGE_PLAN_SOURCE_ORDER"
+);
+
+sabotage_leg!(
+    /// `ABRAS_SABOTAGE_PLAN_BED_DISPLAY=1`: omit `dsp_mask`/`dsp_order` from
+    /// [`Plan::json`], restoring the pre-fix dry-run object that named only the
+    /// decoded input. `the_dry_run_json_carries_the_bed_beside_the_input_order`
+    /// must fail on the missing keys.
+    sabotage_plan_bed_display,
+    "ABRAS_SABOTAGE_PLAN_BED_DISPLAY"
 );
 
 sabotage_leg!(
@@ -3856,6 +3873,46 @@ pub struct Plan {
     pub encode_cmd: Vec<String>,
     pub ir_info: Option<AudioInfo>,
     pub warnings: Vec<String>,
+}
+
+impl Plan {
+    /// The `--dry-run --json` object: this plan as the CLI prints it, key for
+    /// key. Kept here rather than assembled at the print site so a unit test
+    /// can assert the shape without capturing stdout; the CLI prints this
+    /// value verbatim.
+    ///
+    /// `mask`/`order_speakers` describe the decoded input. `dsp_mask`/
+    /// `dsp_order` are the bed the DSP and the speaker renderer actually run
+    /// on, so an operator can see the upmix result before rendering. The two
+    /// differ only on the bed-upmix path.
+    pub fn json(&self) -> serde_json::Value {
+        let mut obj = serde_json::json!({
+            "source": self.info,
+            // Legacy bed projection, kept for existing consumers.
+            "order": self.order.iter().map(|s| s.name()).collect::<Vec<_>>(),
+            // Full order of the decoded input, heights included.
+            "order_speakers": self.order_speakers.iter().map(|s| s.name()).collect::<Vec<_>>(),
+            "mask": format!("0x{:04x}", self.mask),
+            "working_rate": self.working_rate,
+            "input_stage": self.stage.label(),
+            "chain": self.chain,
+            "decode_cmd": self.input_args,
+            "encode_cmd": self.encode_cmd,
+            "warnings": self.warnings,
+        });
+        if !sabotage_plan_bed_display() {
+            let map = obj.as_object_mut().expect("json! built an object");
+            map.insert(
+                "dsp_mask".into(),
+                serde_json::json!(format!("0x{:04x}", self.dsp_mask)),
+            );
+            map.insert(
+                "dsp_order".into(),
+                serde_json::json!(self.dsp_order.iter().map(|s| s.name()).collect::<Vec<_>>()),
+            );
+        }
+        obj
+    }
 }
 
 /// Plan the `--input-ambisonic` path: the pre-HRTF order-7 ACN/N3D bus.
@@ -6505,13 +6562,14 @@ mod tests {
 
     /// The `--dry-run --json` object must carry the bed the render will
     /// actually run beside the decoded input order, so an operator can see the
-    /// upmix result before rendering. `Plan` has no serde derive —
-    /// `main.rs::println_plan` assembles the object by hand — so this pins the
-    /// exact key names, hex shape and speaker-name list that assembly must
-    /// emit.
+    /// upmix result before rendering. [`Plan::json`] is the object the CLI
+    /// prints, so this pins the exact key names, hex shape and speaker-name
+    /// list the dry run emits.
     ///
-    /// SABOTAGE `ABRAS_SABOTAGE_PLAN_SOURCE_ORDER=1` reports the input as the
-    /// bed, so the `dsp_mask`/`dsp_order` assertions go red.
+    /// SABOTAGE `ABRAS_SABOTAGE_PLAN_BED_DISPLAY=1` omits the two bed keys,
+    /// restoring the pre-fix object, so the `dsp_mask`/`dsp_order` assertions
+    /// go red. `ABRAS_SABOTAGE_PLAN_SOURCE_ORDER=1` instead reports the input
+    /// as the bed, so the value assertions go red.
     #[test]
     fn the_dry_run_json_carries_the_bed_beside_the_input_order() {
         let Some((tools, caps)) = tools_ok() else {
@@ -6527,18 +6585,8 @@ mod tests {
         cfg.upmix.layout = UpmixLayout::Surround714;
         let plan = plan_file(&w, &dir.join("o.wav"), &cfg, &tools, &caps).unwrap();
 
-        // The fragment `--dry-run --json` adds. Key names are fixed here; the
-        // assembly itself lives in `abras-cli/src/main.rs::println_plan`.
-        let json = serde_json::json!({
-            "mask": format!("0x{:04x}", plan.mask),
-            "order_speakers": plan
-                .order_speakers
-                .iter()
-                .map(|s| s.name())
-                .collect::<Vec<_>>(),
-            "dsp_mask": format!("0x{:04x}", plan.dsp_mask),
-            "dsp_order": plan.dsp_order.iter().map(|s| s.name()).collect::<Vec<_>>(),
-        });
+        // The object `println_plan` prints for `--dry-run --json`.
+        let json = plan.json();
         assert_eq!(json["mask"], "0x0003", "the input mask keeps its pad");
         assert_eq!(json["order_speakers"], serde_json::json!(["FL", "FR"]));
         assert_eq!(
@@ -7844,6 +7892,17 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The finished-file ceiling grader: a fixed x8 true-peak meter over the
+    /// delivered samples, the same measurement `abras-verify`'s mastering
+    /// check applies. `limiter.rs`'s test module has the same helper
+    /// (`delivered_dbtp`), but it is private to that module, so the equivalent
+    /// lives here for the pipeline's file-level tests.
+    fn delivered_dbtp(pcm: &[f64], channels: usize) -> f64 {
+        let mut meter = TruePeak::new(Ratio::X8, channels.max(1));
+        meter.push_interleaved(pcm);
+        meter.dbtp()
+    }
+
     /// The claim a user actually cares about, checked on the file rather than inside the
     /// limiter: decode what was written, measure it independently, stay under the ceiling.
     #[test]
@@ -7888,15 +7947,12 @@ mod tests {
         // bound needs; the old +0.05 dB was hand-tuned slack around a meter (`X4`,
         // 0.60 dB under-read) too weak to see an overshoot the verifier would catch.
         let pcm = ffmpeg_to_f64(&tools, &out);
-        let mut tp = TruePeak::new(Ratio::X8, 2);
-        tp.push_interleaved(&pcm);
         let bound = -6.0 + Ratio::X8.worst_underread_db();
+        let delivered = delivered_dbtp(&pcm, 2);
         assert!(
-            tp.dbtp() <= bound,
-            "the file measures {:+.2} dBTP, past the {:+.2} dBTP a -6.00 dBTP ceiling \
-             leaves after the x8 meter's {:.2} dB worst under-read",
-            tp.dbtp(),
-            bound,
+            delivered <= bound,
+            "the file measures {delivered:+.2} dBTP, past the {bound:+.2} dBTP a -6.00 dBTP \
+             ceiling leaves after the x8 meter's {:.2} dB worst under-read",
             Ratio::X8.worst_underread_db()
         );
 
@@ -7936,6 +7992,73 @@ mod tests {
             "{line}"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// R5: the pre-fix finished-file grading was the printed ITU 4-phase meter
+    /// with a hand-tuned +0.05 dB grace. Its documented worst under-read is
+    /// 0.60 dB, so a file up to ~0.65 dB over the ceiling could still grade
+    /// green. This fixture puts its crests at 0.45 x the sample rate, where the
+    /// 4-phase bank reads 0.436 dB low (Annex 2 Attachment 1 allows 0.554):
+    /// the old grader passes the overshoot and the fixed x8 grader rejects it.
+    ///
+    /// SABOTAGE `ABRAS_SABOTAGE_DELIVERED_OVER_CEILING=1` is the end-to-end
+    /// partner: it lands the delivered file over the ceiling while the
+    /// limiter's own meter reads within it, so
+    /// `the_finished_file_respects_the_ceiling` goes red on the fixed grader.
+    #[test]
+    fn the_old_x4_grading_passes_an_overshoot_the_fixed_x8_grading_rejects() {
+        const CEILING_DBTP: f64 = -6.0;
+        // Inside the old grader's budget (0.05 grace + the 0.436 dB this bank
+        // actually under-reads a 0.45 fs crest by; Annex 2 Attachment 1 allows
+        // up to 0.554 there), outside the fixed x8 allowance.
+        const TRUE_OVER_DB: f64 = 0.45;
+        let rate = 48_000u32;
+        let n = 24_000usize; // 0.5 s: both meters reach the steady-state crest
+        let f = 0.45 * f64::from(rate);
+        let amp = 10f64.powf((CEILING_DBTP + TRUE_OVER_DB) / 20.0);
+        let mut pcm = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let v = amp * (2.0 * std::f64::consts::PI * f * i as f64 / f64::from(rate)).sin();
+            pcm.push(v);
+            pcm.push(v);
+        }
+
+        let mut old = TruePeak::new(Ratio::X4, 2);
+        old.push_interleaved(&pcm);
+        let old_bound = CEILING_DBTP + 0.05;
+        let delivered = delivered_dbtp(&pcm, 2);
+        let fixed_bound = CEILING_DBTP + Ratio::X8.worst_underread_db();
+        let mut x32 = TruePeak::new(Ratio::X32, 2);
+        x32.push_interleaved(&pcm);
+        let sample_peak = pcm.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
+        eprintln!(
+            "sample {:.3} dBFS; x4 {:.3} (old bound {:.3}); x8 {:.3} (fixed bound {:.3}); \
+             x32 {:.3} dBTP",
+            20.0 * sample_peak.log10(),
+            old.dbtp(),
+            old_bound,
+            delivered,
+            fixed_bound,
+            x32.dbtp()
+        );
+        assert!(
+            old.dbtp() <= old_bound,
+            "the pre-fix x4+0.05 grader must pass this {TRUE_OVER_DB:.2} dB overshoot, but \
+             it reads {:+.3} dBTP against its {:+.3} dBTP bound: the fixture no longer \
+             demonstrates the blind spot",
+            old.dbtp(),
+            old_bound
+        );
+
+        let delivered = delivered_dbtp(&pcm, 2);
+        let fixed_bound = CEILING_DBTP + Ratio::X8.worst_underread_db();
+        assert!(
+            delivered > fixed_bound,
+            "the fixed x8 grader must reject the same fixture, but it reads {:+.3} dBTP \
+             against its {:+.3} dBTP bound",
+            delivered,
+            fixed_bound
+        );
     }
 
     /// Both CLI true-peak lines must state the ceiling's full-band allowance: the limiter

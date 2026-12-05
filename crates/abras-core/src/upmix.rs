@@ -23,6 +23,17 @@
 //!    pairwise `|ICC| < 0.10`) so surround beds never comb-filter when folded
 //!    into `Plus`. The legacy path uses four branches (`SL / SR / BL / BR`); the
 //!    `Immersive3d` path extends the tree to eight (`SL SR BL BR TFL TFR TBL TBR`).
+//! 4. **Carlos Avendano & Jean-Marc Jot (JAES 2004)**, *A Frequency-Domain Approach
+//!    to Multichannel Upmix*, and **Christof Faller (JAES 2006)** — per-bin
+//!    inter-channel coherence on frequency-smoothed spectra separates a coherent
+//!    primary image (in-phase → centre) from diffuse ambience (→ surround/height).
+//!    The production per-bin decision is this coherence rule: the split weight is
+//!    He's quadratic ASE eigen-fraction `((λ1 - λ2) / λ1)^2` (not Avendano's
+//!    normalised cross-correlation `|R12| / sqrt(R11 R22)`; the endpoints and
+//!    ordering agree, the intermediate weights differ), and the centre gate
+//!    `2 a b max(cos φ, 0)` is the Avendano/Faller similarity measure. The
+//!    `abras-verify` `coherence_upmix` check drives the production
+//!    [`pae_decompose_bin_exact`] + [`route_bin_exact`] through its cases.
 //!
 //! Output layout matches [`crate::dsp::MASK_7_1`] native plane order:
 //! `[0: FL, 1: FR, 2: FC, 3: LFE, 4: BL, 5: BR, 6: SL, 7: SR]`.
@@ -555,10 +566,12 @@ fn pae_split_sabotage() -> bool {
 
 /// `ABRAS_PAE_GPU=1` opts the legacy PAE split into the batched CUDA kernel.
 ///
-/// Off by default: the measured production dispatch loses to the per-bin CPU
-/// reference at every benchmarked shape (0.03–0.38x over 129–65537 bins,
-/// `pae-upmix-benchmark.log`), and the dispatch policy keeps a losing stage on
-/// the CPU. The kernel and its parity test stay compiled under `cuda`/test;
+/// Off by default: the measured production pair (`pae_split_benchmark_table`,
+/// `benchmark-split.log`) has the GPU dispatch losing on most shapes
+/// (0.02–0.64x over 129–16385 bins) with a single win at the largest
+/// exact-mode shape (1.43x at 16385 bins); the dispatch policy keeps a stage
+/// on the CPU unless its measured production dispatch wins across the working
+/// range. The kernel and its parity test stay compiled under `cuda`/test;
 /// only the default dispatch changes. Cached once per process.
 #[cfg(feature = "cuda")]
 fn pae_gpu_enabled() -> bool {
@@ -5834,6 +5847,88 @@ mod tests {
             cpu_after > cpu_before,
             "without the cuda feature the split is always the CPU reference"
         );
+    }
+
+    /// CPU-vs-GPU production pair for the batched PAE split (stage
+    /// `"upmix-pae"`): the CPU column is the per-bin smoothed covariance plus
+    /// the decomposition the default dispatch runs; the GPU column is
+    /// [`gpu_pae_bins`] including host packing, H2D, the kernel, and D2H. Run:
+    ///
+    /// `cargo test --release -p abras-core --features cuda --lib \
+    ///  pae_split_benchmark_table -- --ignored --nocapture`
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "PAE split CPU-vs-GPU benchmark: run with --release --ignored --nocapture"]
+    fn pae_split_benchmark_table() {
+        use std::time::Instant;
+
+        let Some(_rt) =
+            crate::cuda_test_policy::shared_cuda_runtime_or_skip("pae_split_benchmark_table")
+        else {
+            return;
+        };
+        println!(
+            "{:>7} {:>9} {:>12} {:>12} {:>9} {:>10}",
+            "bins", "variant", "cpu_us/op", "gpu_us/op", "speedup", "parity"
+        );
+        for &nb in &[129usize, 513, 1_025, 4_097, 16_385] {
+            let xl: Vec<Complex> = (0..nb)
+                .map(|k| Complex::from_polar(1.0, 0.37 * k as f64))
+                .collect();
+            let xr: Vec<Complex> = (0..nb)
+                .map(|k| Complex::from_polar(0.8, -0.21 * k as f64))
+                .collect();
+            let r11: Vec<f64> = (0..nb).map(|k| 1.0 + 0.5 * (k % 7) as f64).collect();
+            let r22: Vec<f64> = (0..nb).map(|k| 0.7 + 0.4 * (k % 5) as f64).collect();
+            let r12: Vec<Complex> = (0..nb)
+                .map(|k| Complex::new(0.14, 0.03 + 0.01 * (k % 3) as f64))
+                .collect();
+            for &exact in &[false, true] {
+                let cpu_once = || {
+                    let mut checksum = 0.0_f64;
+                    for k in 0..nb {
+                        let (s11, s22, s12) = smoothed_cov_at(&r11, &r22, &r12, k);
+                        let bin = if exact {
+                            pae_decompose_bin_exact(xl[k], xr[k], s11, s22, s12)
+                        } else {
+                            pae_decompose_bin(xl[k], xr[k], s11, s22, s12)
+                        };
+                        checksum += bin.centerness + bin.p_l.re;
+                    }
+                    checksum
+                };
+                let gpu_once = || {
+                    let bins = gpu_pae_bins(&xl, &xr, &r11, &r22, &r12, exact)
+                        .expect("the batched PAE kernel must run when a device is required");
+                    let mut checksum = 0.0_f64;
+                    for bin in bins {
+                        checksum += bin.centerness + bin.p_l.re;
+                    }
+                    checksum
+                };
+                assert!(cpu_once().is_finite() && gpu_once().is_finite());
+                let iters = ((2_000_000.0 / (nb as f64 * 8.0)) as usize).clamp(3, 500);
+                let t = Instant::now();
+                let mut cpu_sum = 0.0;
+                for _ in 0..iters {
+                    cpu_sum += cpu_once();
+                }
+                let cpu_us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
+                let t = Instant::now();
+                let mut gpu_sum = 0.0;
+                for _ in 0..iters {
+                    gpu_sum += gpu_once();
+                }
+                let gpu_us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
+                assert!(cpu_sum.is_finite() && gpu_sum.is_finite());
+                println!(
+                    "{nb:>7} {:>9} {cpu_us:>12.3} {gpu_us:>12.3} {:>8.2}x {:>10}",
+                    if exact { "exact" } else { "quad" },
+                    cpu_us / gpu_us,
+                    "parity-tested"
+                );
+            }
+        }
     }
 }
 

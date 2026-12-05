@@ -367,12 +367,13 @@ pub const ITD_SCALE_RATIO_MAX: f64 = 2.0;
 
 /// `ABRAS_SABOTAGE_ITD_ONE_SIDED=1` restores the pre-fix one-sided anchor
 /// (leading ear pinned at sample 0, only the lagging ear delayed) so the
-/// symmetric-pre-delay contract can be shown red. Always compiled: the
+/// symmetric-pre-delay contract can be shown red. Form C (policy §1.3): the
 /// exercising test lives in the integration contract
-/// `tests/itd_customize_contract.rs`, which links against this library without
-/// `cfg(test)`, so a `#[cfg(not(test))] false` twin would leave that contract
-/// green under the flag. Cached once per process (the variable is set before
-/// the test binary starts); only an explicit `1`/`true` enables it.
+/// `tests/itd_customize_contract.rs`, which links this library without
+/// `cfg(test)`, so that contract run must pass `--features test-support`.
+/// Cached once per process (the variable is set before the test binary
+/// starts); only an explicit `1`/`true` enables it; the shipped twin is `false`.
+#[cfg(any(test, feature = "test-support"))]
 fn itd_one_sided_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -383,6 +384,12 @@ fn itd_one_sided_sabotage() -> bool {
             Some("1") | Some("true")
         )
     })
+}
+
+/// Release twin: the shipped ITD always uses the symmetric pre-delay.
+#[cfg(not(any(test, feature = "test-support")))]
+fn itd_one_sided_sabotage() -> bool {
+    false
 }
 
 /// Scale one binaural pair's interaural time difference by `ratio`.
@@ -5663,14 +5670,28 @@ mod tests {
     }
 
     /// Manual cross-check hooks: set `ABRAS_SOFA_DUMP_PATH` to emit a file for
-    /// `h5dump`, and `ABRAS_SOFA_TEST_FILE` to read a real SOFA file.
+    /// `h5dump`, and/or `ABRAS_SOFA_TEST_FILE` to read a real SOFA file.
+    ///
+    /// Declared ignore: with neither variable set this hook would validate
+    /// nothing and pass green, which is the false-green failure mode the
+    /// fixture policy forbids. A forced `--ignored` run without a path panics
+    /// here, naming both variables.
     #[test]
+    #[ignore = "manual h5dump / real-file cross-check; set ABRAS_SOFA_DUMP_PATH \
+               and/or ABRAS_SOFA_TEST_FILE, then run with --ignored"]
     fn external_validation_hooks() {
-        if let Ok(path) = std::env::var("ABRAS_SOFA_DUMP_PATH") {
+        let dump = std::env::var_os("ABRAS_SOFA_DUMP_PATH");
+        let check = std::env::var_os("ABRAS_SOFA_TEST_FILE");
+        assert!(
+            dump.is_some() || check.is_some(),
+            "external_validation_hooks validates nothing without ABRAS_SOFA_DUMP_PATH \
+             or ABRAS_SOFA_TEST_FILE: set at least one and run with --ignored"
+        );
+        if let Some(path) = dump {
             let bytes = write_sofa_bytes(&sample()).expect("write");
             std::fs::write(path, bytes).expect("dump");
         }
-        if let Ok(path) = std::env::var("ABRAS_SOFA_TEST_FILE") {
+        if let Some(path) = check {
             let sofa = read_sofa_file(Path::new(&path)).expect("real SOFA file");
             assert_eq!(sofa.metadata.sofa_conventions, SOFA_CONVENTIONS);
             assert!(sofa.m > 0 && sofa.r > 0 && sofa.n > 0);
@@ -5983,11 +6004,20 @@ mod tests {
     /// Manual cross-check hook for the BEM export: set
     /// `ABRAS_BEM_SOFA_DUMP_PATH` to write a real exported file for `h5dump`
     /// and `h5py` to inspect.
+    ///
+    /// Declared ignore: without an output path this hook validates nothing; a
+    /// forced `--ignored` run panics here instead of returning green.
     #[test]
+    #[ignore = "manual h5dump cross-check; set ABRAS_BEM_SOFA_DUMP_PATH, then run \
+               with --ignored"]
     fn external_validation_hook_bem_export() {
-        let Some(path) = std::env::var_os("ABRAS_BEM_SOFA_DUMP_PATH") else {
-            return;
-        };
+        let path = std::env::var_os("ABRAS_BEM_SOFA_DUMP_PATH").unwrap_or_else(|| {
+            panic!(
+                "ABRAS_BEM_SOFA_DUMP_PATH is required: this hook exports a BEM SOFA for \
+                 h5dump/h5py and validates nothing without an output path; set it and run \
+                 with --ignored"
+            )
+        });
         let solver = bem_test_solver();
         let directions = bem_test_directions();
         let sofa = sofa_from_bem_solver(

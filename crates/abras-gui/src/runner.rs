@@ -39,6 +39,8 @@ pub enum PickTarget {
     ScanOut,
     /// Matched-subject SOFA export path for the scan lane (`--sofa-out`).
     ScanSofaOut,
+    /// Ranked-subject SOFA export directory for the Live Test (`--sofa-out-dir`).
+    ScanSofaOutDir,
     /// Left/right v7.0 burst directories for the ear-graft mode.
     EarLeftBurst,
     EarRightBurst,

@@ -55,8 +55,11 @@
 //! `ABRAS_SABOTAGE_SPATIAL_SPREAD_UNBOUND`,
 //! `ABRAS_SABOTAGE_SPATIAL_SPREAD_ORDER`, `ABRAS_SABOTAGE_SPATIAL_NO_OBJECTS_OK`,
 //! `ABRAS_SABOTAGE_SPATIAL_NAN_POS`, `ABRAS_SABOTAGE_SPATIAL_PCM_WRAP`,
-//! `ABRAS_SABOTAGE_PAN_MIX_DROP_OBJECT` (drops object 0 from the GPU mix, so
-//! the CUDA pan and HOA-encode parity tests go red).
+//! `ABRAS_SABOTAGE_SPATIAL_PAN_SLOT_ORDER` (re-emits the bed sorted by WFX slot,
+//! the contract the old `ObjectPanner::pan` doc claimed),
+//! `ABRAS_SABOTAGE_SPATIAL_BUS_MASK` (declares a speaker mask on the 64-channel
+//! ACN bus), `ABRAS_SABOTAGE_PAN_MIX_DROP_OBJECT` (drops object 0 from the GPU
+//! mix, so the CUDA pan and HOA-encode parity tests go red).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -558,6 +561,24 @@ fn pan_cache_sabotage() -> bool {
 #[cfg(not(test))]
 #[inline]
 fn pan_cache_sabotage() -> bool {
+    false
+}
+
+/// `ABRAS_SABOTAGE_SPATIAL_PAN_SLOT_ORDER=1|true`: re-emit
+/// [`ObjectPanner::pan`]'s bed sorted by WFX slot instead of the layout's own
+/// speaker order — the contract the old doc claimed. Proves
+/// `directional_object_bed_index_follows_layout_order_not_slot_order` and
+/// `bed_sink_receives_blocks_in_layout_speaker_order` discriminate the bed
+/// order instead of only checking the slot table.
+#[cfg(test)]
+fn pan_slot_order_sabotage() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| sabotage_flag("ABRAS_SABOTAGE_SPATIAL_PAN_SLOT_ORDER"))
+}
+
+#[cfg(not(test))]
+#[inline]
+fn pan_slot_order_sabotage() -> bool {
     false
 }
 
@@ -1280,10 +1301,14 @@ impl ObjectPanner {
     }
 
     /// Mix one decoded block onto the layout. Returns the interleaved bed:
-    /// `sample_count * speakers` `f64` in WFX slot order, cleared and refilled
-    /// (capacity retained). Each object keeps its exact OAMD gain, so the sum
-    /// is nominally within `[-1, 1]` but may exceed it when objects overlap —
-    /// there is no limiter or normalization here by design.
+    /// `sample_count * speakers` `f64` in `layout.speakers` order, cleared and
+    /// refilled (capacity retained). That order is the layout's own, not
+    /// ascending WFX slot order: `LAYOUT_916` is orender's yaml order, where
+    /// `FWL` sits at bed index 4 while its ascending-slot position is 12, so a
+    /// consumer that sorts the bed by slot gets a scrambled 3D image. Each
+    /// object keeps its exact OAMD gain, so the sum is nominally within
+    /// `[-1, 1]` but may exceed it when objects overlap — there is no limiter
+    /// or normalization here by design.
     ///
     /// With the `cuda` feature the mix runs on `abras_cuda`'s `pan_mix.cu`,
     /// which replays the CPU accumulation bit for bit, for shapes at or above
@@ -1351,6 +1376,23 @@ impl ObjectPanner {
                 }
             }
             self.current = gains;
+        }
+        if pan_slot_order_sabotage() {
+            // Wrong contract, test-only: re-emit every frame sorted by WFX
+            // slot, the order the old doc claimed. `FWL`'s gain moves from
+            // layout index 4 to ascending-slot index 12 on `LAYOUT_916`.
+            let mut by_slot: Vec<usize> = (0..speakers).collect();
+            by_slot.sort_by_key(|&index| self.layout.speakers[index].slot);
+            let mut reordered = vec![0.0; speakers];
+            for sample in 0..samples {
+                let start = sample * speakers;
+                let end = start + speakers;
+                let row = &self.bed[start..end];
+                for (position, &index) in by_slot.iter().enumerate() {
+                    reordered[position] = row[index];
+                }
+                self.bed[start..end].copy_from_slice(&reordered);
+            }
         }
     }
 
@@ -2272,7 +2314,9 @@ pub fn hoa7_bus_f32(hoa: &[f64], out: &mut Vec<f32>) -> Result<()> {
 /// This is the file the GUI reads back bit-exactly; it is the same bus
 /// [`collect_bus`] and [`encode_hoa_block`] produce, and the same container
 /// [`HoaBusWavWriter`] streams. RF64 is unconditional here because the bus is
-/// not bounded by RIFF's 4 GiB size fields.
+/// not bounded by RIFF's 4 GiB size fields. The header declares no speaker
+/// mask (`dwChannelMask` 0): the channels are ACN/N3D ambisonic channels, not
+/// speaker feeds, and a mask would invite a reader to reorder them.
 pub fn write_hoa7_bus_wav(path: &Path, sample_rate: u32, hoa: &[f64]) -> Result<()> {
     if sample_rate == 0 {
         return Err(AtmosError::Refusal {
@@ -2295,7 +2339,7 @@ pub fn write_hoa7_bus_wav(path: &Path, sample_rate: u32, hoa: &[f64]) -> Result<
         HOA_CHANNELS as u16,
         32,
         true,
-        None,
+        bus_wav_mask(),
     )
     .map_err(io)?;
     writer.write(&bytes).map_err(io)?;
@@ -2324,9 +2368,42 @@ fn bus_riff_sabotage() -> bool {
     false
 }
 
+/// `ABRAS_SABOTAGE_SPATIAL_BUS_MASK=1|true`: declare the WFX 9.1.6 speaker mask
+/// on the 64-channel ACN bus — a mask a careless writer could copy from the bed
+/// route. A reader that honours a mask reorders the channels by it, so this is
+/// exactly the header the bus must never carry. Proves the bus-header mask
+/// assertions in `hoa7_bus_wav_is_64_channel_f32_and_preserves_direction_and_gain`
+/// and `streaming_bus_writer_is_byte_identical_to_write_hoa7_bus_wav` go red.
+#[cfg(test)]
+fn bus_mask_sabotage() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| sabotage_flag("ABRAS_SABOTAGE_SPATIAL_BUS_MASK"))
+}
+
+/// Production twin: the leg is compiled out of shipped builds.
+#[cfg(not(test))]
+#[inline]
+fn bus_mask_sabotage() -> bool {
+    false
+}
+
+/// The WAV mask both bus writers declare. `Some(0)` is the explicit
+/// statement "the field is present and names no speaker layout": the 64
+/// channels are ACN/N3D ambisonic channels, not speaker feeds. `None` would
+/// leave the header to `WavWriter`'s count-based fallback, which happens to
+/// resolve to zero for 64 channels today but is a guess, not a statement.
+fn bus_wav_mask() -> Option<u32> {
+    if bus_mask_sabotage() {
+        Some(abras_core::dsp::MASK_9_1_6)
+    } else {
+        Some(0)
+    }
+}
+
 /// Streaming writer for the canonical order-7 bus WAV: 64 interleaved 32-bit
 /// float channels, ACN/N3D, block-by-block so a whole program never sits in
-/// memory.
+/// memory. Like [`write_hoa7_bus_wav`], the header declares no speaker mask:
+/// the channels are ambisonic, not speaker feeds.
 ///
 /// The file is RF64 (EBU Tech 3306) unconditionally: the bus duration is not
 /// known while streaming, and a feature-length program exceeds RIFF's 4 GiB
@@ -2381,7 +2458,7 @@ impl HoaBusWavWriter {
                 HOA_CHANNELS as u16,
                 32,
                 true,
-                None,
+                bus_wav_mask(),
             )
         } else {
             abras_core::wav::WavWriter::create(
@@ -2390,7 +2467,7 @@ impl HoaBusWavWriter {
                 HOA_CHANNELS as u16,
                 32,
                 true,
-                None,
+                bus_wav_mask(),
             )
         }
         .map_err(|e| {
@@ -2511,9 +2588,11 @@ pub struct BedReport {
 
 pub trait BedSink {
     /// One interleaved bed block: `layout.speakers.len()` channels of `f64`,
-    /// unity gains, no normalization. The sum is nominally within `[-1, 1]`
-    /// per object but may exceed it when objects overlap: the bed is not
-    /// limited, by design.
+    /// in the order of the layout passed to [`render_bed`] — for `LAYOUT_916`
+    /// that is orender's yaml order (`FWL` at index 4), not ascending WFX slot
+    /// order. Unity gains, no normalization. The sum is nominally within
+    /// `[-1, 1]` per object but may exceed it when objects overlap: the bed is
+    /// not limited, by design.
     fn bed(&mut self, sample_rate: u32, bed: &[f64]) -> Result<()>;
     fn cancelled(&self) -> bool {
         false
@@ -2930,6 +3009,18 @@ mod tests {
         [-0.5, 0.866_025_403_784_438_6, 0.0]
     }
 
+    /// ADM Cartesian direction of a layout speaker. The panner's internal
+    /// azimuth is 0 = front, `+` = left, so x (right) is negative on the left.
+    fn speaker_direction(speaker: &abras_pan::Speaker) -> [f64; 3] {
+        let azimuth = speaker.azimuth_deg.to_radians();
+        let elevation = speaker.elevation_deg.to_radians();
+        [
+            -elevation.cos() * azimuth.sin(),
+            elevation.cos() * azimuth.cos(),
+            elevation.sin(),
+        ]
+    }
+
     fn tracker_for(frame: &abras_bridge::DecodedFrame) -> ObjectTracker {
         let mut tracker = ObjectTracker::new();
         tracker
@@ -3231,6 +3322,140 @@ mod tests {
                 assert!(
                     e <= source * 1e-12,
                     "{} received {e} from a back-centre object",
+                    layout.speakers[index].name
+                );
+            }
+        }
+    }
+
+    /// `ObjectPanner::pan`'s bed is in `layout.speakers` order, not WFX slot
+    /// order: on `LAYOUT_916` (orender's yaml order) `FWL` is bed index 4 while
+    /// its ascending-slot position is 12, so a consumer that trusted the old
+    /// "WFX slot order" doc would read the object eight channels away.
+    /// `ABRAS_SABOTAGE_SPATIAL_PAN_SLOT_ORDER=1` re-emits the bed sorted by
+    /// slot and this test goes red at both indices.
+    #[test]
+    fn directional_object_bed_index_follows_layout_order_not_slot_order() {
+        let layout = &abras_pan::LAYOUT_916;
+        let fwl = layout
+            .speakers
+            .iter()
+            .position(|speaker| speaker.name == "FWL")
+            .expect("the exact 9.1.6 set has FWL");
+        assert_eq!(fwl, 4, "orender's yaml order puts FWL at bed index 4");
+        let mut by_slot: Vec<usize> = (0..layout.speakers.len()).collect();
+        by_slot.sort_by_key(|&index| layout.speakers[index].slot);
+        let fwl_slot_position = by_slot
+            .iter()
+            .position(|&index| index == fwl)
+            .expect("FWL is in the slot order");
+        assert_eq!(
+            fwl_slot_position, 12,
+            "FWL's ascending WFX slot position on the exact set is 12"
+        );
+
+        let samples = 16u32;
+        let frame = oamd_frame(
+            samples,
+            2,
+            0,
+            (PCM24_FULL_SCALE / 2.0) as i32,
+            vec![oamd_event(
+                speaker_direction(&layout.speakers[fwl]),
+                0,
+                [0.0; 3],
+            )],
+        );
+        let bed = bed_for(layout, &frame);
+        let energy = speaker_energies(&bed, layout.speakers.len());
+        let source = f64::from(samples) * 0.25;
+        assert!(
+            (energy[fwl] - source).abs() <= source * 1e-9,
+            "FWL (bed index {fwl}) must own an object panned at its own direction: \
+             {} != {source}",
+            energy[fwl]
+        );
+        for (index, &e) in energy.iter().enumerate() {
+            if index != fwl {
+                assert!(
+                    e <= source * 1e-9,
+                    "{} (bed index {index}) received {e} from an FWL object; the bed is \
+                     in layout speaker order, not slot order",
+                    layout.speakers[index].name
+                );
+            }
+        }
+    }
+
+    /// The [`BedSink`] contract at the `BedRun` seam: the block handed to the
+    /// sink is interleaved in `layout.speakers` order. Same invariant as
+    /// `directional_object_bed_index_follows_layout_order_not_slot_order`, one
+    /// layer up — the path `render_bed` drives for the CLI's bed route.
+    /// `ABRAS_SABOTAGE_SPATIAL_PAN_SLOT_ORDER=1` reds it too.
+    #[test]
+    fn bed_sink_receives_blocks_in_layout_speaker_order() {
+        struct Collect {
+            blocks: Vec<Vec<f64>>,
+        }
+        impl BedSink for Collect {
+            fn bed(&mut self, _sample_rate: u32, bed: &[f64]) -> Result<()> {
+                self.blocks.push(bed.to_vec());
+                Ok(())
+            }
+        }
+
+        let layout = &abras_pan::LAYOUT_916;
+        let fwl = layout
+            .speakers
+            .iter()
+            .position(|speaker| speaker.name == "FWL")
+            .expect("the exact 9.1.6 set has FWL");
+        let frame = oamd_frame(
+            4,
+            2,
+            0,
+            (PCM24_FULL_SCALE / 2.0) as i32,
+            vec![oamd_event(
+                speaker_direction(&layout.speakers[fwl]),
+                0,
+                [0.0; 3],
+            )],
+        );
+        let events: Vec<ObjectEvent> = frame
+            .metadata
+            .iter()
+            .flat_map(|metadata| metadata.events.clone())
+            .collect();
+        let mut sink = Collect { blocks: Vec::new() };
+        {
+            let mut run = BedRun {
+                panner: ObjectPanner::new(layout),
+                tracker: ObjectTracker::new(),
+                sink: &mut sink,
+                format: CoordinateFormat::Cartesian,
+                rate: 0,
+                source_channels: 0,
+                object_events: 0,
+                records: Vec::new(),
+            };
+            let block = block_with(&frame.metadata, &events, &frame.pcm, &[]);
+            run.block(&block).expect("the bed run renders the block");
+        }
+        assert_eq!(sink.blocks.len(), 1, "one decoded block, one bed block");
+        let bed = &sink.blocks[0];
+        assert_eq!(bed.len(), 4 * layout.speakers.len());
+        let energy = speaker_energies(bed, layout.speakers.len());
+        let source = 4.0 * 0.25;
+        assert!(
+            (energy[fwl] - source).abs() <= source * 1e-9,
+            "the sink's bed must carry FWL at layout index {fwl}: {} != {source}",
+            energy[fwl]
+        );
+        for (index, &e) in energy.iter().enumerate() {
+            if index != fwl {
+                assert!(
+                    e <= source * 1e-9,
+                    "{} (bed index {index}) received {e} from an FWL object at the sink",
                     layout.speakers[index].name
                 );
             }
@@ -3917,6 +4142,12 @@ mod tests {
         assert!(info.float, "the bus must be float, not integer PCM");
         assert_eq!(info.bits, 32, "the bus must be 32-bit float");
         assert_eq!(info.channels as usize, HOA_CHANNELS);
+        assert_eq!(
+            info.mask,
+            Some(0),
+            "the ACN bus must declare no speaker layout: a mask would let a reader \
+             reorder the 64 ambisonic channels"
+        );
         assert_eq!(info.rate, 48_000);
         assert_eq!(info.data_len as usize, hoa.len() * 4);
 
@@ -4014,6 +4245,11 @@ mod tests {
         assert!(info.float);
         assert_eq!(info.bits, 32);
         assert_eq!(info.channels as usize, HOA_CHANNELS);
+        assert_eq!(
+            info.mask,
+            Some(0),
+            "the streamed ACN bus must declare no speaker layout either"
+        );
         assert_eq!(info.frames(), 16);
         let _ = std::fs::remove_dir_all(&dir);
     }

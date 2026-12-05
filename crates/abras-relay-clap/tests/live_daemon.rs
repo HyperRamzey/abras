@@ -16,6 +16,9 @@
 //! * a state blob queued between activations wins over the parameter bank at
 //!   the next activation.
 
+// The shared mock relay is a Unix-socket server, so this target is Unix-only.
+#![cfg(unix)]
+
 mod support;
 
 #[path = "../../abras-relay-plugin/tests/common/mod.rs"]

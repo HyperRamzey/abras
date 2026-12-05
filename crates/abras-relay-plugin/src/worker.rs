@@ -617,6 +617,18 @@ fn u32_field(object: &Map<String, Value>, key: &str) -> Result<u32, OpenFailure>
 /// Returns whether the line was a `relay_stats` event: that is the session's
 /// liveness clock (§2.7's 1 s stats-silence rule).
 pub(crate) fn apply_event(shared: &Shared, value: &Value) -> bool {
+    // §2.2: after a reconnect the shell discards events from an older session.
+    // The open reply's id is the authority; 0 means "no session open" (the
+    // daemon sends that with no relay session). Sabotage: `_SESSION_FILTER`
+    // accepts the stragglers (the pre-fix behaviour).
+    if !shared.session_filter
+        && let Some(event) = value.get("session_id").and_then(Value::as_u64)
+    {
+        let current = shared.session.session_id();
+        if event != 0 && current != 0 && event < current {
+            return false;
+        }
+    }
     match value.get("event").and_then(Value::as_str) {
         Some("relay_stats") => {
             let Some(stats) = value.get("stats").and_then(Value::as_object) else {

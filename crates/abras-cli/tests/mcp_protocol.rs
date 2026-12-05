@@ -487,7 +487,11 @@ fn initialize_tools_list_and_status_follow_the_lifecycle() {
             "hesuvi_export",
             "downstream_eq",
             "headphone_eq",
-            "peq_export"
+            "peq_export",
+            "bridge",
+            "device_status",
+            "monitor_run",
+            "daemon_plan"
         ]
     );
     assert_eq!(
@@ -508,25 +512,29 @@ fn initialize_tools_list_and_status_follow_the_lifecycle() {
     }
     // (readOnly, destructive, idempotent, openWorld) per tool, in order.
     let hints = [
-        (true, false, true, false),  // setup_status
-        (true, false, true, false),  // setup_plan
-        (false, true, false, true),  // setup_run
-        (false, true, false, false), // scan_run
-        (false, true, false, false), // render_demo
-        (true, false, true, false),  // verify_status
-        (false, false, true, false), // daemon_start
-        (false, true, true, false),  // daemon_stop
-        (true, false, true, false),  // daemon_status
-        (false, true, true, false),  // daemon_shutdown
-        (false, false, true, false), // daemon_set_xtc
-        (false, true, false, false), // profile_create
-        (false, true, false, false), // sofa_export
-        (false, true, false, false), // hptf_bake
-        (false, true, false, false), // hptf_sweep
-        (false, true, false, false), // hesuvi_export
-        (false, true, false, false), // downstream_eq
-        (false, true, false, false), // headphone_eq
-        (false, true, false, false), // peq_export
+        (true, false, true, false),   // setup_status
+        (true, false, true, false),   // setup_plan
+        (false, true, false, true),   // setup_run
+        (false, true, false, false),  // scan_run
+        (false, true, false, false),  // render_demo
+        (true, false, true, false),   // verify_status
+        (false, false, true, false),  // daemon_start
+        (false, true, true, false),   // daemon_stop
+        (true, false, true, false),   // daemon_status
+        (false, true, true, false),   // daemon_shutdown
+        (false, false, true, false),  // daemon_set_xtc
+        (false, true, false, false),  // profile_create
+        (false, true, false, false),  // sofa_export
+        (false, true, false, false),  // hptf_bake
+        (false, true, false, false),  // hptf_sweep
+        (false, true, false, false),  // hesuvi_export
+        (false, true, false, false),  // downstream_eq
+        (false, true, false, false),  // headphone_eq
+        (false, true, false, false),  // peq_export
+        (false, true, false, false),  // bridge
+        (true, false, true, false),   // device_status
+        (false, false, false, false), // monitor_run
+        (true, false, true, false),   // daemon_plan
     ];
     for (tool, (read_only, destructive, idempotent, open_world)) in tools.iter().zip(hints) {
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{tool}");
@@ -1351,9 +1359,11 @@ fn mutating_tools_refuse_without_enable_writes() {
             tools_call(14, "downstream_eq", json!({})),
             tools_call(15, "headphone_eq", json!({})),
             tools_call(16, "peq_export", json!({})),
+            tools_call(17, "bridge", json!({})),
+            tools_call(18, "monitor_run", json!({})),
         ],
     );
-    assert_eq!(responses.len(), 16, "{responses:?}");
+    assert_eq!(responses.len(), 18, "{responses:?}");
     for response in &responses[1..] {
         assert_eq!(response["result"]["isError"], true, "{response}");
         assert_eq!(
@@ -1476,9 +1486,11 @@ fn write_gate_blocks_side_effects_not_just_errors() {
             tools_call(14, "downstream_eq", json!({})),
             tools_call(15, "headphone_eq", json!({})),
             tools_call(16, "peq_export", json!({})),
+            tools_call(17, "bridge", json!({})),
+            tools_call(18, "monitor_run", json!({})),
         ],
     );
-    assert_eq!(responses.len(), 16, "{responses:?}");
+    assert_eq!(responses.len(), 18, "{responses:?}");
     for response in &responses[1..] {
         assert_eq!(response["result"]["isError"], true, "{response}");
         assert_eq!(

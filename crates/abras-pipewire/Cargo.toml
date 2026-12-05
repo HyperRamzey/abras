@@ -17,7 +17,7 @@ path = "src/main.rs"
 # Non-default: forwards the daemon-core integration hooks used by the socket
 # tests (`tests/ipc_socket.rs`, `tests/relay_socket.rs`). Release builds never
 # enable it, so the `ABRAS_SABOTAGE_*` names stay out of the shipped binary.
-test-support = ["abras-daemon-core/test-support"]
+test-support = ["abras-daemon-core/test-support", "abras-core/test-support"]
 
 [dependencies]
 # The renderer boundary: RendererMode/PlusCfg/Renderer are public abras-core API.

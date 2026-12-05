@@ -2,8 +2,8 @@
 
 Date: 2026-12-02
 Status: design contract for the Windows/platform lane. No relay code exists in the tree
-today; this document supersedes the reuse assumptions recorded in
-`docs/handoffs/roadmap-temp-2026-11-28.md:2603-2630` ("Relay reality check") and turns
+today; this document supersedes the reuse assumptions recorded in the
+2026-11-28 working record (lines 2603-2630, "Relay reality check") and turns
 them into implementable requirements.
 Scope: VST3/CLAP relay plugin shells, the relay transport, runtime room/head selection,
 the meter protocol, and the Windows WASAPI system daemon. The existing file-player PCM

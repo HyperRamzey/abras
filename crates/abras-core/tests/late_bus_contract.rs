@@ -1034,7 +1034,6 @@ fn make_ir_decoder(freqs: &[f64], n_synth: usize, nb: usize, ir_len: usize) -> M
 
 /// `[ear][hoa][n_synth]` fold H for one speaker: `sum_band sh_i * scale * S_e`,
 /// irfft'd on the full synthesis grid (schedule-independent).
-#[allow(clippy::needless_range_loop)]
 fn h_time_for(case: &BandCase, ch: usize) -> Vec<Vec<Vec<f64>>> {
     let plan = FftPlan::new(case.n_synth);
     let mut scratch = vec![Complex::ZERO; case.n_synth];
@@ -1128,7 +1127,6 @@ fn filters_from_h_time(
 }
 
 /// `[ear][taps]` full-grid bake for one speaker under `decoder`.
-#[allow(clippy::needless_range_loop)]
 fn bake_for(decoder: &MagLsDecoder, case: &BandCase, ch: usize, taps: usize) -> Vec<Vec<f64>> {
     let plan = FftPlan::new(case.n_synth);
     let mut scratch = vec![Complex::ZERO; case.n_synth];

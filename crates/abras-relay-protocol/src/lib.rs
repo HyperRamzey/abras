@@ -7,7 +7,7 @@
 //! nothing but `serde_json` and `thiserror`: the daemon links `libspa`, the
 //! Windows shell does not, and both must agree byte for byte.
 //!
-//! The contract itself is `docs/handoffs/windows-relay-design-2026-12-02.md`
+//! The contract itself is `docs/design/windows-relay-design-2026-12-02.md`
 //! §2. Version 1 of the control/PCM planes stays exactly as the daemon serves
 //! it today; everything here is additive.
 //!

@@ -1,7 +1,7 @@
 //! Relay v2 state: the lock-free PCM ring, the meter banks, and the runtime
 //! room/head selector.
 //!
-//! The wire contract is `docs/handoffs/windows-relay-design-2026-12-02.md`
+//! The wire contract is `docs/design/windows-relay-design-2026-12-02.md`
 //! §2; the message strings and the arithmetic live in `abras-relay-protocol`,
 //! which this module re-exports through. Nothing here is on the file-player
 //! path: a v1 `pcm_open` still uses [`crate::ipc::PcmFeed`] with its 8192-frame

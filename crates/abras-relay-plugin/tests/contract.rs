@@ -4,12 +4,16 @@
 //! the suite once plain (green) and once with the switch set (red) to show the
 //! test discriminates.
 
+// The mock relay is a Unix-socket server, so this target is Unix-only.
+#![cfg(unix)]
+
 mod common;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use abras_relay_plugin::{ParamId, ShellCore, Status};
+use abras_relay_protocol::frame::FrameKind;
 use common::{MockConfig, MockRelay, wait_until};
 use serde_json::Value;
 
@@ -694,4 +698,281 @@ fn a_stats_stream_silent_for_one_second_drops_the_session() {
         core.status_text()
     );
     core.close_session();
+}
+
+/// §2.2: after a reconnect the shell discards stats/meter events from an older
+/// session. The open reply's id is the only authority; a straggler must not
+/// overwrite the live session's stats.
+///
+/// Sabotage: `ABRAS_SABOTAGE_PLUGIN_SESSION_FILTER=1` accepts the straggler, so
+/// `queued_frames` follows the old session and the test goes red.
+#[test]
+fn events_from_an_older_session_are_discarded() {
+    let mock = MockRelay::start(MockConfig::default());
+    let core = live_core(&mock);
+    assert!(
+        wait_until(Duration::from_secs(2), || core.stats().queued_frames
+            == 1_234),
+        "the live session's stats never arrived: {:?}",
+        core.stats()
+    );
+
+    // A straggler from session 5 while session 7 is open.
+    mock.set_event_session_id(5);
+    mock.set_stats_queued(999);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        core.stats().queued_frames,
+        1_234,
+        "an event from an older session overwrote the live stats"
+    );
+
+    // The live session's events still apply: the filter keys on the id, it
+    // does not stop the stream.
+    mock.set_event_session_id(7);
+    assert!(
+        wait_until(Duration::from_secs(2), || core.stats().queued_frames == 999),
+        "the live session's event was discarded: {:?}",
+        core.stats()
+    );
+}
+
+/// A daemon that reads `relay_stats` but never acknowledges it leaves the
+/// shell without its liveness clock. The shell must not open the PCM plane or
+/// reach Live; it retries the handshake instead.
+///
+/// Sabotage: `ABRAS_SABOTAGE_PLUGIN_SUBSCRIBE=1` ignores the failed
+/// subscription and opens PCM anyway (the pre-fix behaviour), so `pcm_opens`
+/// goes to 1 and the test goes red.
+#[test]
+fn an_unacknowledged_stats_subscription_keeps_the_shell_dry() {
+    let config = MockConfig {
+        silence_stats_reply: true,
+        ..MockConfig::default()
+    };
+    let mock = MockRelay::start(config);
+    let mut core = ShellCore::new(mock.shell_config());
+    let report = core.open_session(48_000, 512);
+    assert_ne!(report.status, Status::Live, "{report:?}");
+    assert_eq!(
+        mock.stats.pcm_opens.load(Ordering::Relaxed),
+        0,
+        "the PCM plane was opened without a stats subscription"
+    );
+
+    // A retry window: every attempt must stop at the subscription again.
+    let in_l = vec![0.0f32; 64];
+    let in_r = vec![0.0f32; 64];
+    let mut out_l = vec![0.0f32; 64];
+    let mut out_r = vec![0.0f32; 64];
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        core.process(&in_l, &in_r, &mut out_l, &mut out_r);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        mock.stats.pcm_opens.load(Ordering::Relaxed),
+        0,
+        "a retry opened the PCM plane without a stats subscription"
+    );
+    assert!(
+        mock.stats.hellos.load(Ordering::Relaxed) >= 2,
+        "the shell stopped retrying the handshake"
+    );
+    assert_ne!(core.status(), Status::Live);
+    core.close_session();
+}
+
+/// A host seek sends one kind=1 frame naming the new timeline base, drops the
+/// queued tail, and continues the audio from that position (contract §2.5).
+///
+/// Sabotage: `ABRAS_SABOTAGE_PLUGIN_FLUSH=1` ignores the seek (the pre-fix
+/// worker had no flush call site), so no kind=1 frame arrives and the test goes
+/// red.
+#[test]
+fn a_host_seek_sends_a_flush_and_rebases_the_timeline() {
+    let mock = MockRelay::start(MockConfig::default());
+    let mut core = live_core(&mock);
+    let in_l = vec![0.2f32; 128];
+    let in_r = vec![-0.2f32; 128];
+    let mut out_l = vec![0.0f32; 128];
+    let mut out_r = vec![0.0f32; 128];
+    for _ in 0..3 {
+        core.process(&in_l, &in_r, &mut out_l, &mut out_r);
+    }
+    assert!(
+        wait_until(Duration::from_secs(2), || mock
+            .frame_headers()
+            .iter()
+            .any(|frame| frame.kind == FrameKind::Audio)),
+        "no audio frames reached the mock"
+    );
+
+    let base = 1_000_000u64;
+    core.flush(base);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut headers = Vec::new();
+    let mut flush_at = None;
+    while Instant::now() < deadline {
+        headers = mock.frame_headers();
+        flush_at = headers
+            .iter()
+            .position(|frame| frame.kind == FrameKind::Flush);
+        if flush_at.is_some_and(|at| {
+            headers[at + 1..]
+                .iter()
+                .any(|frame| frame.kind == FrameKind::Audio)
+        }) {
+            break;
+        }
+        core.process(&in_l, &in_r, &mut out_l, &mut out_r);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let flush_at = flush_at.unwrap_or_else(|| panic!("no kind=1 flush frame arrived: {headers:?}"));
+    let flush = headers[flush_at];
+    assert_eq!(flush.position, base);
+    assert_eq!(flush.frames, 0);
+    assert_eq!(flush.payload_bytes, 0);
+
+    // Every audio frame after the flush continues from the new base, in order.
+    let after: Vec<_> = headers[flush_at + 1..]
+        .iter()
+        .filter(|frame| frame.kind == FrameKind::Audio)
+        .collect();
+    assert!(
+        !after.is_empty(),
+        "no audio after the flush frame: {headers:?}"
+    );
+    assert_eq!(
+        after[0].position, base,
+        "the first post-seek audio frame must start at the new base"
+    );
+    for pair in after.windows(2) {
+        assert_eq!(
+            pair[1].position,
+            pair[0].position + u64::from(pair[0].frames),
+            "the post-seek timeline is not contiguous"
+        );
+    }
+}
+
+/// Every audio frame carries the timeline position of its first sample, and an
+/// idle keepalive names the next timeline frame (frame.rs).
+///
+/// Sabotage: `ABRAS_SABOTAGE_PLUGIN_FRAME_POSITION=1` never advances the
+/// position, so every frame reports 0 and both assertions go red.
+#[test]
+fn audio_and_keepalive_positions_follow_the_timeline() {
+    let mock = MockRelay::start(MockConfig::default());
+    let mut core = live_core(&mock);
+    let block = 256usize;
+    let in_l = vec![0.1f32; block];
+    let in_r = vec![-0.1f32; block];
+    let mut out_l = vec![0.0f32; block];
+    let mut out_r = vec![0.0f32; block];
+    for _ in 0..5 {
+        core.process(&in_l, &in_r, &mut out_l, &mut out_r);
+    }
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            mock.frame_headers()
+                .iter()
+                .filter(|frame| frame.kind == FrameKind::Audio)
+                .map(|frame| u64::from(frame.frames))
+                .sum::<u64>()
+                >= (5 * block) as u64
+        }),
+        "the audio frames never arrived: {:?}",
+        mock.frame_headers()
+    );
+    let audio: Vec<_> = mock
+        .frame_headers()
+        .into_iter()
+        .filter(|frame| frame.kind == FrameKind::Audio)
+        .collect();
+    // The worker coalesces queued blocks up to its scratch size, so the wire
+    // frames need not match host blocks — the timeline must stay contiguous.
+    assert_eq!(audio[0].position, 0, "the timeline must start at zero");
+    let mut expected = 0u64;
+    for frame in &audio {
+        assert_eq!(
+            frame.position, expected,
+            "the audio timeline is not contiguous"
+        );
+        expected += u64::from(frame.frames);
+        assert_eq!(frame.payload_bytes, frame.frames as usize * 2 * 4);
+        assert_eq!(frame.sample_rate, 48_000);
+    }
+    assert_eq!(expected, (5 * block) as u64, "the timeline lost frames");
+
+    // Idle past the fast config's 100 ms keepalive: it names the next frame.
+    assert!(
+        wait_until(Duration::from_secs(2), || mock
+            .frame_headers()
+            .iter()
+            .any(|frame| frame.kind == FrameKind::Keepalive)),
+        "no keepalive arrived while idle"
+    );
+    let keepalive = mock
+        .frame_headers()
+        .into_iter()
+        .rev()
+        .find(|frame| frame.kind == FrameKind::Keepalive)
+        .expect("a keepalive was just observed");
+    assert_eq!(keepalive.position, 5 * block as u64);
+    assert_eq!(keepalive.frames, 0);
+    assert_eq!(keepalive.payload_bytes, 0);
+}
+
+/// A host block larger than one ABR1 frame is split into protocol-sized frames
+/// with a contiguous timeline; no frame exceeds `MAX_FRAME_FRAMES`.
+///
+/// Sabotage: `ABRAS_SABOTAGE_PLUGIN_FRAME_SPLIT=1` sends the whole block as one
+/// frame, which the 28-byte encoder refuses, so no audio frame arrives and the
+/// test goes red.
+#[test]
+fn a_block_larger_than_one_frame_is_split_on_the_wire() {
+    let mock = MockRelay::start(MockConfig::default());
+    let mut core = ShellCore::new(mock.shell_config());
+    let block = 10_000usize;
+    let report = core.open_session(48_000, block as u32);
+    assert_eq!(report.status, Status::Live, "{report:?}");
+
+    let in_l = vec![0.05f32; block];
+    let in_r = vec![-0.05f32; block];
+    let mut out_l = vec![0.0f32; block];
+    let mut out_r = vec![0.0f32; block];
+    core.process(&in_l, &in_r, &mut out_l, &mut out_r);
+    assert!(
+        wait_until(Duration::from_secs(2), || mock
+            .frame_headers()
+            .iter()
+            .any(|frame| frame.kind == FrameKind::Audio)),
+        "no audio frame arrived: {:?} {:?}",
+        core.status(),
+        core.status_text()
+    );
+    let audio: Vec<_> = mock
+        .frame_headers()
+        .into_iter()
+        .filter(|frame| frame.kind == FrameKind::Audio)
+        .collect();
+    let total: usize = audio.iter().map(|frame| frame.frames as usize).sum();
+    assert_eq!(total, block, "the split lost or duplicated frames");
+    assert!(
+        audio.len() >= 2,
+        "a {block}-frame block cannot fit one ABR1 frame"
+    );
+    assert!(
+        audio.iter().all(|frame| frame.frames as usize <= 8192),
+        "a frame exceeded MAX_FRAME_FRAMES: {audio:?}"
+    );
+    let mut expected = 0u64;
+    for frame in &audio {
+        assert_eq!(
+            frame.position, expected,
+            "the split timeline is not contiguous"
+        );
+        expected += u64::from(frame.frames);
+    }
 }

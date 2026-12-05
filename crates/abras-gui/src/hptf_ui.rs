@@ -17,7 +17,7 @@
 //!    `σ_r(f)` next to the collapsed curve. The collapse orders are `Average` /
 //!    `Median` / `Rms` on a log grid; the database-source selector routes each
 //!    format to the parser that accepts it; see
-//!    `docs/handoffs/gui-eq-databases-2026-12-02.md`. The same plot draws a
+//!    `docs/design/gui-eq-databases-2026-12-02.md`. The same plot draws a
 //!    target and the applied EQ (`target − measured`, regularized to
 //!    ±[`abras_core::sofa::KB5000_BRIDGE_CLAMP_DB`] dB): the `KB5000_7`
 //!    recipe from the operator's `kb5000_7.csv` (typed path or discovery), or
@@ -286,7 +286,7 @@ pub enum SourceParser {
 ///
 /// Every entry was checked against the source itself on 2026-12-02. The URLs
 /// and the reason `Fiik` is not listed live in
-/// `docs/handoffs/gui-eq-databases-2026-12-02.md`.
+/// `docs/design/gui-eq-databases-2026-12-02.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DatabaseSource {
     /// AutoEq measurement CSV (`frequency,raw`, comma separated).

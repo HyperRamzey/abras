@@ -1,6 +1,6 @@
 //! Teardown lifecycle through the host ABI.
 //!
-//! Four contracts, each pinned against the loopback daemon's own view:
+//! Five contracts, each pinned against the loopback daemon's own view:
 //!
 //! 1. `IPluginBase::terminate` releases the worker and the daemon session.
 //! 2. Dropping the last component reference without deactivating does the same
@@ -11,6 +11,9 @@
 //!    marks `setupProcessing` `[UI-thread & (Initialized | Connected)]` and
 //!    `setActive` `[UI-thread & Setup Done]`, so a host may toggle activation
 //!    without repeating the setup call.
+//! 5. `setupProcessing` while the processor is active is refused: the SDK calls
+//!    it in the disabled state, and serving it would borrow the core against a
+//!    running `process`.
 //!
 //! Sabotage legs (read at construction; the release stub ignores them):
 //!
@@ -20,8 +23,13 @@
 //!   stopped the worker with audio still queued.
 //! - `ABRAS_SABOTAGE_VST3_NO_REOPEN=1` restores the pre-fix activation that
 //!   stayed a dry monitor after a deactivate/reactivate cycle.
+//! - `ABRAS_SABOTAGE_VST3_SETUP_ACTIVE=1` restores the pre-fix setup call that
+//!   was served while the processor was active.
 //!
 //! Every test below is red under its leg and green without.
+
+// The mock relay is a Unix-socket server, so this whole target is Unix-only.
+#![cfg(unix)]
 
 mod common;
 
@@ -261,6 +269,52 @@ fn reactivation_reopens_the_relay_session() {
         assert!(
             wait_for_sessions(&mock, 0),
             "the reactivated session leaked after the final deactivation"
+        );
+    }
+}
+
+#[test]
+fn setup_while_active_is_refused() {
+    const FRAMES: usize = 64;
+
+    let mock = MockRelay::start(MockConfig::default());
+    let component = create_processor(mock.shell_config()).expect("processor");
+    let audio = component
+        .cast::<IAudioProcessor>()
+        .expect("IAudioProcessor");
+
+    // SAFETY: COM calls follow the VST 3 lifecycle contract; the component
+    // and its cast live for the whole test.
+    unsafe {
+        let rate = f64::from(mock.config().rate);
+        setup(&audio, FRAMES as i32, rate);
+        assert_eq!(component.setActive(1), kResultOk);
+        let latency = audio.getLatencySamples();
+
+        // The SDK calls `setupProcessing` in the disabled state; a host that
+        // calls it while active must be refused rather than served by
+        // borrowing the core against the running process path.
+        let mut again = ProcessSetup {
+            processMode: ProcessModes_::kRealtime as int32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
+            maxSamplesPerBlock: 32,
+            sampleRate: rate / 2.0,
+        };
+        assert_eq!(
+            audio.setupProcessing(&mut again),
+            kResultFalse,
+            "setupProcessing while active must be refused"
+        );
+        assert_eq!(
+            audio.getLatencySamples(),
+            latency,
+            "a refused setup must not change the frozen PDC"
+        );
+
+        assert_eq!(component.setActive(0), kResultOk);
+        assert!(
+            wait_for_sessions(&mock, 0),
+            "the refused setup left the daemon session open"
         );
     }
 }

@@ -2448,7 +2448,7 @@ impl Settings {
                 }),
             );
         }
-        if self.use_ear_graft {
+        if self.use_ear_graft && !gui_ear_graft_roundtrip_sabotage() {
             head.insert(
                 "ear_graft".into(),
                 serde_json::json!({
@@ -2530,6 +2530,7 @@ impl Settings {
             || !self.scan_burst.as_os_str().is_empty()
             || !self.scan_card_corners.trim().is_empty()
             || !self.scan_sofa_out.as_os_str().is_empty()
+            || !self.scan_sofa_out_dir.as_os_str().is_empty()
             || !self.scan_out.as_os_str().is_empty()
             || self.scan_atmosphere != AtmosphereCfg::default()
             || profile_sabotage("ABRAS_SABOTAGE_PROFILE_SCAN_ALWAYS");
@@ -2544,6 +2545,7 @@ impl Settings {
             ("ref_opcodes", &self.scan_ref_opcodes),
             ("burst", &self.scan_burst),
             ("sofa_out", &self.scan_sofa_out),
+            ("sofa_out_dir", &self.scan_sofa_out_dir),
             ("out", &self.scan_out),
         ] {
             if !path.as_os_str().is_empty() {
@@ -2572,6 +2574,7 @@ impl Settings {
             serde_json::json!(self.scan_remesh_max_faces),
         );
         scan.insert("grid_res".into(), serde_json::json!(self.scan_grid_res));
+        scan.insert("top_k".into(), serde_json::json!(self.scan_top_k));
         let atmosphere_default = AtmosphereCfg::default();
         if self.scan_atmosphere != atmosphere_default {
             let mut atmosphere = serde_json::Map::new();
@@ -3030,8 +3033,10 @@ impl Settings {
             staged.rate = rate as u32;
         }
         // XTC is part of the engine statement: an absent `engine.xtc` means Off,
-        // never "keep whatever the panel had". The CLI's bundle loader ignores
-        // this key (it is the GUI's, not the render contract's).
+        // never "keep whatever the panel had". This is the render contract, not
+        // GUI-only state: the core loader parses `engine.xtc` into `BundleXtc`
+        // (`profile_bundle.rs`) and `abras --profile-load` applies it
+        // (`abras-cli/src/main.rs:9524-9600`).
         staged.xtc = XtcSettings::default();
         if let Some(xtc) = engine_obj.get("xtc") {
             // Serde drops an unknown sub-key without a trace; count it exactly
@@ -4273,6 +4278,8 @@ impl Settings {
             staged.scan_burst = config_path(scan, "burst", "scan", base_dir)?.unwrap_or_default();
             staged.scan_sofa_out =
                 config_path(scan, "sofa_out", "scan", base_dir)?.unwrap_or_default();
+            staged.scan_sofa_out_dir =
+                config_path(scan, "sofa_out_dir", "scan", base_dir)?.unwrap_or_default();
             staged.scan_out = config_path(scan, "out", "scan", base_dir)?.unwrap_or_default();
             staged.scan_anchor = match config_str(scan, "anchor", "scan")? {
                 Some(anchor) => parse_scan_anchor(anchor)?,
@@ -4305,6 +4312,18 @@ impl Settings {
                         )
                     })?,
                 None => SCAN_GRID_RES_DEFAULT,
+            };
+            staged.scan_top_k = match config_u64(scan, "top_k", "scan")? {
+                Some(k) => usize::try_from(k)
+                    .ok()
+                    .filter(|k| (SCAN_TOP_K_MIN..=SCAN_TOP_K_MAX).contains(k))
+                    .ok_or_else(|| {
+                        format!(
+                            "config: `scan.top_k` must be in \
+                             {SCAN_TOP_K_MIN}..={SCAN_TOP_K_MAX}"
+                        )
+                    })?,
+                None => SCAN_TOP_K_DEFAULT,
             };
             if let Some(atmosphere) = config_object(scan, "atmosphere")? {
                 let mut loaded = staged.scan_atmosphere;
@@ -4616,33 +4635,42 @@ impl Settings {
             );
         }
         // Content is validated on import and again by `problems()` at run start; the
-        // per-frame command preview only needs the files to exist.
-        for (side, path) in [
-            ("left", &self.ear_left_landmarks),
-            ("right", &self.ear_right_landmarks),
-        ] {
-            if !path.is_file() {
-                return Err(format!(
-                    "{side} ear landmark seeds `{}` does not exist",
-                    path.display()
-                ));
+        // per-frame command preview only needs the files to exist. The automatic
+        // detector reads no seed files, so they are not required — and the CLI
+        // refuses the seed flags beside `--auto-landmarks`.
+        if !self.ear_auto_landmarks {
+            for (side, path) in [
+                ("left", &self.ear_left_landmarks),
+                ("right", &self.ear_right_landmarks),
+            ] {
+                if !path.is_file() {
+                    return Err(format!(
+                        "{side} ear landmark seeds `{}` does not exist",
+                        path.display()
+                    ));
+                }
             }
         }
         let mut a = Vec::new();
+        if self.ear_auto_landmarks {
+            a.push("--auto-landmarks".into());
+        }
         let mut push = |flag: &str, value: String| {
             a.push(flag.to_string());
             a.push(value);
         };
         push("--left-burst", self.ear_left_burst.display().to_string());
         push("--right-burst", self.ear_right_burst.display().to_string());
-        push(
-            "--left-landmarks",
-            self.ear_left_landmarks.display().to_string(),
-        );
-        push(
-            "--right-landmarks",
-            self.ear_right_landmarks.display().to_string(),
-        );
+        if !self.ear_auto_landmarks {
+            push(
+                "--left-landmarks",
+                self.ear_left_landmarks.display().to_string(),
+            );
+            push(
+                "--right-landmarks",
+                self.ear_right_landmarks.display().to_string(),
+            );
+        }
         push("--head-width-mm", format!("{}", self.ear_head_width_mm));
         push("--head-height-mm", format!("{}", self.ear_head_height_mm));
         push("--head-depth-mm", format!("{}", self.ear_head_depth_mm));
@@ -4738,6 +4766,15 @@ impl Settings {
         if !self.scan_sofa_out.as_os_str().is_empty() && !self.scan_match_hutubs {
             return Err("scan --sofa-out requires the HUTUBS match".to_string());
         }
+        if !self.scan_sofa_out_dir.as_os_str().is_empty() && !self.scan_match_hutubs {
+            return Err("scan --sofa-out-dir requires the HUTUBS match".to_string());
+        }
+        if !(SCAN_TOP_K_MIN..=SCAN_TOP_K_MAX).contains(&self.scan_top_k) {
+            return Err(format!(
+                "scan --top-k must be {SCAN_TOP_K_MIN}..={SCAN_TOP_K_MAX} (the HUTUBS table \
+                 has 96 subjects)"
+            ));
+        }
         let mut a: Vec<String> = Vec::new();
         for p in &dngs {
             a.push("--dng".into());
@@ -4788,6 +4825,12 @@ impl Settings {
         if !self.scan_sofa_out.as_os_str().is_empty() {
             a.push("--sofa-out".into());
             a.push(self.scan_sofa_out.display().to_string());
+        }
+        if !self.scan_sofa_out_dir.as_os_str().is_empty() {
+            a.push("--sofa-out-dir".into());
+            a.push(self.scan_sofa_out_dir.display().to_string());
+            a.push("--top-k".into());
+            a.push(self.scan_top_k.to_string());
         }
         if self.scan_cuda {
             a.push("--cuda".into());
@@ -5196,6 +5239,8 @@ impl Settings {
 /// hard-coded 48 kHz nominal instead of the bundle's stated rate),
 /// `ABRAS_SABOTAGE_GUI_MACHINE_KNOB_NOT_IGNORED` (omit the stated
 /// `engine.plus_cfg` machine knobs from the ignored-key note),
+/// `ABRAS_SABOTAGE_GUI_EAR_GRAFT_ROUNDTRIP` (omit the written
+/// `head.ear_graft` block, so the ear-graft round-trip goes red),
 /// `ABRAS_SABOTAGE_SETTINGS_ROOM_PRESET_STRICT` (restore the exact-only
 /// `room.preset` rule, dropping the anechoic switches and `cinema-hall`),
 /// `ABRAS_SABOTAGE_SETTINGS_TARGET_SELECTION_RAW` (accept any resolvable
@@ -5293,6 +5338,17 @@ fn gui_machine_knob_not_ignored_sabotage() -> bool {
 #[cfg(not(any(test, feature = "test-support")))]
 #[inline]
 fn gui_machine_knob_not_ignored_sabotage() -> bool {
+    false
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn gui_ear_graft_roundtrip_sabotage() -> bool {
+    profile_sabotage("ABRAS_SABOTAGE_GUI_EAR_GRAFT_ROUNDTRIP")
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+#[inline]
+fn gui_ear_graft_roundtrip_sabotage() -> bool {
     false
 }
 
@@ -7435,12 +7491,22 @@ mod tests {
         assert!(s.problems(&caps).iter().any(|p| p.contains("Masked MagLS")));
     }
 
-    /// A baked profile is a text sidecar: head source, HUTUBS match, room
-    /// metadata and bake provenance must survive a round trip.
+    /// A baked profile is a text sidecar: head source, all four head
+    /// measurements, the source radius, masked MagLS, the full ear-graft block,
+    /// HUTUBS match, room metadata and bake provenance must survive a round
+    /// trip.
+    ///
+    /// SABOTAGE: `ABRAS_SABOTAGE_GUI_EAR_GRAFT_ROUNDTRIP=1` omits the written
+    /// `head.ear_graft` block, so the ear-graft assertions red; the stale plus
+    /// copies are covered by `ABRAS_SABOTAGE_PROFILE_KEEP_STALE_HEAD`.
     #[test]
     fn profile_v2_round_trips_head_room_and_provenance() {
         let dir = TempDir::new("v2-roundtrip");
         let sofa = dir.file("pp61.sofa", b"measured-sofa-bytes");
+        let ear_left_burst = dir.file("left_burst.cfa", b"left-ear-burst");
+        let ear_right_burst = dir.file("right_burst.cfa", b"right-ear-burst");
+        let ear_left_landmarks = dir.file("left_landmarks.json", b"{\"ear\":\"left\"}");
+        let ear_right_landmarks = dir.file("right_landmarks.json", b"{\"ear\":\"right\"}");
         let mut s = Settings {
             engine: EngineMode::ThreeD,
             room: RoomChoice::Shoebox(ShoeboxPreset::Musikverein),
@@ -7448,10 +7514,26 @@ mod tests {
             sofa: sofa.clone(),
             use_sofa_itd_radius: true,
             sofa_itd_radius_mm: 92.0,
+            use_sofa_source_radius: true,
+            sofa_source_radius_mm: 87.5,
+            masked_magls: true,
             use_head_circ: true,
             head_circ_cm: 58.5,
             use_head_width: true,
             head_width_cm: 15.8,
+            use_head_height: true,
+            head_height_cm: 23.4,
+            use_head_depth: true,
+            head_depth_cm: 19.8,
+            use_ear_graft: true,
+            ear_left_burst: ear_left_burst.clone(),
+            ear_right_burst: ear_right_burst.clone(),
+            ear_left_landmarks: ear_left_landmarks.clone(),
+            ear_right_landmarks: ear_right_landmarks.clone(),
+            ear_head_width_mm: 171.2,
+            ear_head_height_mm: 211.5,
+            ear_head_depth_mm: 214.5,
+            ear_grid_res: 72,
             ..Settings::default()
         };
         s.plus.room_quality = RoomQuality::Production;
@@ -7497,6 +7579,31 @@ mod tests {
             v["head"]["sofa"]["sha256"].as_str().unwrap(),
             sha256_file_hex(&sofa).unwrap()
         );
+        assert_eq!(v["head"]["sofa"]["source_radius_mm"], 87.5);
+        assert_eq!(v["head"]["sofa"]["masked_magls"], true);
+        assert_eq!(v["head"]["measurements"]["head_height_cm"], 23.4);
+        assert_eq!(v["head"]["measurements"]["head_depth_cm"], 19.8);
+        let ear = v["head"]["ear_graft"]
+            .as_object()
+            .expect("the ear-graft block is written");
+        assert_eq!(ear.len(), 9, "{ear:?}");
+        for (key, path) in [
+            ("left_burst", &ear_left_burst),
+            ("right_burst", &ear_right_burst),
+            ("left_landmarks", &ear_left_landmarks),
+            ("right_landmarks", &ear_right_landmarks),
+        ] {
+            assert_eq!(
+                v["head"]["ear_graft"][key],
+                path.display().to_string(),
+                "{key}"
+            );
+        }
+        assert_eq!(ear["head_width_mm"], 171.2);
+        assert_eq!(ear["head_height_mm"], 211.5);
+        assert_eq!(ear["head_depth_mm"], 214.5);
+        assert_eq!(ear["grid_res"], 72);
+        assert_eq!(ear["landmarks"], "manual frame-0 UV clicks; no detector");
         assert_eq!(v["head"]["hutubs_match"]["subject_id"], "pp61");
         assert_eq!(v["room"]["preset"], "musikverein");
         assert_eq!(v["room"]["quality"], "production");
@@ -7528,6 +7635,22 @@ mod tests {
         assert!((loaded.sofa_itd_radius_mm - 92.0).abs() < 1e-9);
         assert!((loaded.head_circ_cm - 58.5).abs() < 1e-9);
         assert!(loaded.use_head_width);
+        assert!(loaded.use_sofa_source_radius);
+        assert!((loaded.sofa_source_radius_mm - 87.5).abs() < 1e-9);
+        assert!(loaded.masked_magls);
+        assert!(loaded.use_head_height);
+        assert!((loaded.head_height_cm - 23.4).abs() < 1e-9);
+        assert!(loaded.use_head_depth);
+        assert!((loaded.head_depth_cm - 19.8).abs() < 1e-9);
+        assert!(loaded.use_ear_graft);
+        assert_eq!(loaded.ear_left_burst, ear_left_burst);
+        assert_eq!(loaded.ear_right_burst, ear_right_burst);
+        assert_eq!(loaded.ear_left_landmarks, ear_left_landmarks);
+        assert_eq!(loaded.ear_right_landmarks, ear_right_landmarks);
+        assert!((loaded.ear_head_width_mm - 171.2).abs() < 1e-9);
+        assert!((loaded.ear_head_height_mm - 211.5).abs() < 1e-9);
+        assert!((loaded.ear_head_depth_mm - 214.5).abs() < 1e-9);
+        assert_eq!(loaded.ear_grid_res, 72);
         assert_eq!(loaded.plus.room_quality, RoomQuality::Production);
     }
 
@@ -7934,6 +8057,122 @@ mod tests {
         Settings::default()
             .apply_profile_json(&v, dir.path())
             .expect("a room-JSON profile must load");
+    }
+
+    /// B1: `scan` is provenance, not panel state. The loader never applies
+    /// `scan.*`, so a load→re-save must carry the source section through
+    /// verbatim instead of replacing it with the panel's untouched defaults.
+    #[test]
+    fn profile_v2_scan_provenance_survives_load_resave() {
+        let dir = TempDir::new("v2-scan-retain");
+        let sofa = dir.file("head.sofa", b"scan-retain-head");
+        let mut s = Settings {
+            engine: EngineMode::ThreeD,
+            use_sofa: true,
+            sofa,
+            ..Settings::default()
+        };
+        s.scan_dng_text = "/captures/a.dng\n/captures/b.dng".into();
+        s.scan_burst = PathBuf::from("/captures/burst");
+        s.scan_anchor = ScanAnchor::Apriltag3;
+        s.scan_anchor_mm = 40.0;
+        s.scan_grid_res = 32;
+        s.scan_top_k = 12;
+        let v = s.profile_json("scan-keep", None, None, None).unwrap();
+        assert!(v.get("scan").is_some(), "the source profile states scan");
+
+        let mut loaded = Settings::default();
+        loaded
+            .apply_profile_json(&v, dir.path())
+            .expect("a 3d profile with scan provenance loads");
+        assert_eq!(loaded.engine, EngineMode::ThreeD);
+
+        // The panel's own scan lane is untouched, so the re-save must emit the
+        // source section, not a fresh default one and not nothing.
+        let re = loaded.profile_json("scan-keep", None, None, None).unwrap();
+        assert_eq!(
+            re["scan"], v["scan"],
+            "a GUI load→re-save must preserve the source scan provenance (B1)"
+        );
+    }
+
+    /// B7: a profile baked by a different build loads with its values applied;
+    /// the version difference is a note, never a refusal or an unknown key.
+    #[test]
+    fn profile_v2_version_mismatch_is_noted_and_values_still_apply() {
+        let dir = TempDir::new("v2-version");
+        let sofa = dir.file("head.sofa", b"version-head");
+        let s = Settings {
+            engine: EngineMode::ThreeD,
+            use_sofa: true,
+            sofa: sofa.clone(),
+            ..Settings::default()
+        };
+        let mut v = s.profile_json("old-build", None, None, None).unwrap();
+        v["build"]["abras_version"] = serde_json::json!("0.0.0-old");
+        let mut loaded = Settings::default();
+        let note = loaded
+            .apply_profile_json(&v, dir.path())
+            .expect("a foreign build version is a note, not a refusal");
+        let expected = format!(
+            "baked by abras 0.0.0-old; this build is {} — values are still applied",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert!(note.contains(&expected), "{note}");
+        assert!(!note.contains("build.abras_version"), "{note}");
+        assert_eq!(loaded.engine, EngineMode::ThreeD);
+        assert_eq!(loaded.sofa, sofa);
+    }
+
+    /// B8: `created_unix_s`, `head.hutubs_match` and `room.metadata` are
+    /// provenance only — accepted on load, applied to nothing, and refreshed
+    /// (never copied) by the next save.
+    #[test]
+    fn profile_v2_provenance_only_keys_are_accepted_and_refreshed() {
+        let dir = TempDir::new("v2-provenance-only");
+        let sofa = dir.file("head.sofa", b"provenance-only-head");
+        let mut s = Settings {
+            engine: EngineMode::ThreeD,
+            use_sofa: true,
+            sofa: sofa.clone(),
+            ..Settings::default()
+        };
+        s.room = RoomChoice::Shoebox(ShoeboxPreset::Cinema);
+        s.plus.room_quality = RoomQuality::Production;
+        let mut source = s
+            .profile_json("prov", Some((61, 0.762244)), None, None)
+            .unwrap();
+        source["created_unix_s"] = serde_json::json!(1_234_567_890u64);
+        source["head"]["hutubs_match"] = serde_json::json!({
+            "subject_id": "pp61",
+            "distance": 0.762244,
+            "measured_set": "pp61_HRIRs_measured_uncompressed.sofa",
+        });
+        source["room"]["metadata"] = serde_json::json!({"model": "stale-model", "future": 1});
+
+        let mut loaded = Settings::default();
+        let note = loaded
+            .apply_profile_json(&source, dir.path())
+            .expect("provenance-only keys are accepted");
+        for key in ["created_unix_s", "hutubs_match", "room.metadata"] {
+            assert!(!note.contains(key), "`{key}` must not be reported: {note}");
+        }
+        assert_eq!(loaded.room, RoomChoice::Shoebox(ShoeboxPreset::Cinema));
+        assert_eq!(loaded.plus.room_quality, RoomQuality::Production);
+        assert_eq!(loaded.sofa, sofa);
+
+        let re = loaded.profile_json("prov", None, None, None).unwrap();
+        assert!(
+            re["created_unix_s"].as_u64().unwrap() > 1_234_567_890,
+            "a save stamps fresh creation time"
+        );
+        assert!(
+            re["head"].get("hutubs_match").is_none(),
+            "no matched subject was passed, so none is written"
+        );
+        let model = re["room"]["metadata"]["model"].as_str().unwrap();
+        assert!(model.contains("TVr"), "{model}");
+        assert_ne!(model, "stale-model");
     }
 
     /// `profile: "custom"` is a full-snapshot statement, exactly as in the core
@@ -8917,6 +9156,26 @@ mod tests {
         let get = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
         assert_eq!(get("--sofa-out-dir"), Some("/out/ranked"), "{a:?}");
         assert_eq!(get("--top-k"), Some("12"), "{a:?}");
+        // Writer and reader: the ranked export is part of the `scan` section
+        // (`abras-config/1` carries it through the profile-shaped view; the
+        // profile itself states `scan` only for a personalization session).
+        let section = s.scan_section().expect("scan inputs emit provenance");
+        assert_eq!(section["sofa_out_dir"], "/out/ranked", "{section}");
+        assert_eq!(section["top_k"], 12, "{section}");
+        let engine = Settings::default()
+            .profile_json("scan reader", None, None, None)
+            .expect("a Normal profile writes")
+            .get("engine")
+            .cloned()
+            .expect("the profile states an engine");
+        let doc = serde_json::json!({
+            "schema": CONFIG_SCHEMA,
+            "engine": engine,
+            "scan": {"dng": ["/captures/a.dng"], "sofa_out_dir": "/out/ranked", "top_k": 12},
+        });
+        let loaded = Settings::apply_config_json(&doc, Path::new("/")).expect("the section loads");
+        assert_eq!(loaded.scan_sofa_out_dir, PathBuf::from("/out/ranked"));
+        assert_eq!(loaded.scan_top_k, 12);
         s.scan_match_hutubs = false;
         let error = s
             .scan_args()

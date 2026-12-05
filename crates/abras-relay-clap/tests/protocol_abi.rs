@@ -28,6 +28,9 @@
 //! * `ABRAS_SABOTAGE_PLUGIN_ALLOC=1` — the live 10,000-block gate reports a
 //!   non-zero allocation count.
 
+// The shared mock relay is a Unix-socket server, so this target is Unix-only.
+#![cfg(unix)]
+
 mod support;
 
 #[path = "../../abras-relay-plugin/tests/common/mod.rs"]

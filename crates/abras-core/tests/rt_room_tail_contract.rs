@@ -4,7 +4,7 @@
 //! The Control Room preset was calibrated so the rendered late field meets the
 //! documented 0.25 s / BS.1116 window (`tests/room_rt60_contract.rs` pins the
 //! summed EDC RT60 and the 500 Hz band). This contract pins the **per-band**
-//! curve and closes Stage C1 of `docs/handoffs/rt-room-design-2026-11-29.md`:
+//! curve and closes Stage C1 of `docs/design/rt-room-design-2026-11-29.md`:
 //!
 //! * `control_room_eyring_targets_match_the_measured_tail_bands` - the preset's
 //!   analytic Eyring material targets (`RoomGeometry::eyring_rt60_bands`) must

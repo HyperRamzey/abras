@@ -4557,7 +4557,6 @@ impl AbrasCudaRuntime {
     /// set. Exactness conditions are those of the paper: the CRT window
     /// `prod(moduli) > 2 k (2^53 - 1)^2` and the per-accumulator bound; the
     /// caller must ensure `k <= K_max` of the schedule.
-    #[allow(clippy::too_many_arguments)]
     pub fn run_ozaki2_optimal_int8_gemm(
         &self,
         a_row_major: &[f64],

@@ -283,10 +283,12 @@ fn explicit_sources(matches: &clap::ArgMatches) -> ExplicitSources {
 }
 
 /// `ABRAS_SABOTAGE_PIPEWIRE_BUNDLE_LAYOUT=1`: restore the pre-freeze layout
-/// conflict. Read once per process. Always compiled: `tests/cli.rs` spawns this
-/// binary without `cfg(test)` and sets the flag on the child, so the leg cannot
-/// be test-gated. Only an explicit `1`/`true` enables it, so a gate exporting
-/// every flag as `0` keeps the freeze.
+/// conflict. Form C (policy §1.3): `tests/cli.rs` spawns this binary without
+/// `cfg(test)`, so that test build must pass `--features test-support`
+/// (release.sh already does); the shipped twin is `false`. Read once per
+/// process; only an explicit `1`/`true` enables it, so a gate exporting every
+/// flag as `0` keeps the freeze.
+#[cfg(any(test, feature = "test-support"))]
 fn bundle_layout_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -299,10 +301,18 @@ fn bundle_layout_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped daemon always enforces the frozen layout.
+#[cfg(not(any(test, feature = "test-support")))]
+fn bundle_layout_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_PIPEWIRE_PLY_REFUSE=1`: skip the `.ply` -> `.obj` staging so
-/// the staging test goes red. Read once per process. Always compiled:
-/// `tests/cli.rs` spawns this binary without `cfg(test)`, so the leg cannot be
-/// test-gated; only an explicit `1`/`true` enables it.
+/// the staging test goes red. Form C (policy §1.3): `tests/cli.rs` spawns this
+/// binary without `cfg(test)`, so that test build must pass
+/// `--features test-support`; the shipped twin is `false`. Read once per
+/// process; only an explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn ply_stage_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -313,6 +323,12 @@ fn ply_stage_sabotage() -> bool {
             Some("1") | Some("true")
         )
     })
+}
+
+/// Release twin: the shipped daemon always stages the `.ply` as `.obj`.
+#[cfg(not(any(test, feature = "test-support")))]
+fn ply_stage_sabotage() -> bool {
+    false
 }
 
 /// Turn parsed arguments into a [`SinkConfig`] (radii arrive in meters from the

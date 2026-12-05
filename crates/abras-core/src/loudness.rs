@@ -50,7 +50,8 @@ macro_rules! sabotage_leg {
 
 sabotage_leg!(
     /// `ABRAS_SABOTAGE_LOUDNESS_COEFFS=1`: zero the stage-1 shelf gain, so
-    /// `k_weighting_at_48k_matches_bs1770_tables_to_machine_precision` reds.
+    /// `k_weighting_at_48k_matches_bs1770_tables_to_machine_precision` and
+    /// `k_weighting_shape_is_rate_invariant` red.
     loudness_coeffs_sabotage,
     "ABRAS_SABOTAGE_LOUDNESS_COEFFS"
 );
@@ -1659,6 +1660,7 @@ mod tests {
 
     // Red/green matrix (each test is red under the named leg, green without it):
     //   stereo_997hz_calibration_across_sample_rates            -> LOUDNESS_COEFFS
+    //   k_weighting_shape_is_rate_invariant                     -> LOUDNESS_COEFFS
     //   relative_gate_excludes_quiet_passages                   -> LOUDNESS_NO_REL_GATE
     //   lra_percentiles_use_rounded_ranks_like_ebu_3342         -> LOUDNESS_LRA_RANK_FLOOR
     //   short_term_gate_is_inclusive_at_minus_70_lufs           -> LOUDNESS_ABS_GATE

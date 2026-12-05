@@ -1,7 +1,7 @@
 //! Relay client: the connect/handshake/stream state machine and the
 //! RT-safe dry/wet output stage.
 //!
-//! Contract: `docs/handoffs/windows-relay-design-2026-12-02.md` §2.7. This
+//! Contract: `docs/design/windows-relay-design-2026-12-02.md` §2.7. This
 //! module owns both halves of the plugin's relay link:
 //!
 //! - [`RelayClient`] runs on the shell's worker thread. [`RelayClient::tick`]

@@ -47,10 +47,10 @@ use crate::settings::{
     AtmosRouting, BLOCK_MAX, BLOCK_MIN, EAR_GRID_MAX, EAR_GRID_MIN, EAR_HEAD_DEPTH_MAX_MM,
     EAR_HEAD_DEPTH_MIN_MM, EAR_HEAD_HEIGHT_MAX_MM, EAR_HEAD_HEIGHT_MIN_MM, EAR_HEAD_WIDTH_MAX_MM,
     EAR_HEAD_WIDTH_MIN_MM, EngineMode, Format, IR_MIX_MAX, MasteringPreset, QUEUE_MAX, QUEUE_MIN,
-    RoomChoice, SOFA_RADIUS_MAX_MM, SOFA_RADIUS_MIN_MM, ScanAnchor, Settings, TORSO_DEFAULT_MM,
-    TORSO_MAX_MM, TORSO_MIN_MM, UPMIX_TILT_MAX_DB_OCT, UPMIX_TILT_MIN_DB_OCT, UPMIX_TOP_HPF_MAX_HZ,
-    UPMIX_TOP_HPF_MIN_HZ, UPMIX_TOP_LPF_MAX_HZ, UPMIX_TOP_LPF_MIN_HZ, UPMIX_WIDE_PAN_MAX,
-    UPMIX_WIDE_PAN_MIN, describe, describe_batch,
+    RoomChoice, SCAN_TOP_K_MAX, SCAN_TOP_K_MIN, SOFA_RADIUS_MAX_MM, SOFA_RADIUS_MIN_MM, ScanAnchor,
+    Settings, TORSO_DEFAULT_MM, TORSO_MAX_MM, TORSO_MIN_MM, UPMIX_TILT_MAX_DB_OCT,
+    UPMIX_TILT_MIN_DB_OCT, UPMIX_TOP_HPF_MAX_HZ, UPMIX_TOP_HPF_MIN_HZ, UPMIX_TOP_LPF_MAX_HZ,
+    UPMIX_TOP_LPF_MIN_HZ, UPMIX_WIDE_PAN_MAX, UPMIX_WIDE_PAN_MIN, describe, describe_batch,
 };
 use crate::theme::Palette;
 use crate::widgets::{
@@ -1730,6 +1730,8 @@ pub struct App {
     mcp_bin_checked: bool,
     mcp_repo_text: String,
     mcp_enable_writes: bool,
+    /// `--install-prefix` for the copied MCP command; empty = CLI default.
+    mcp_install_prefix: String,
     /// Queue-level Atmos mode (App-local; the CLI decides its own) and the
     /// TrueHD probe verdicts keyed by path. One background pass at a time.
     atmos_mode: AtmosMode,
@@ -2177,6 +2179,7 @@ impl App {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| ".".to_string()),
             mcp_enable_writes: false,
+            mcp_install_prefix: String::new(),
             atmos_mode: AtmosMode::default(),
             atmos_probes: Arc::new(Mutex::new(HashMap::new())),
             atmos_probing: Arc::new(AtomicBool::new(false)),
@@ -4840,6 +4843,38 @@ impl App {
                 if act.in_app {
                     self.open_in_app_picker(PickTarget::ScanSofaOut, Mode::AnyFile);
                 }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("ranked SOFA export");
+                    ui.add(
+                        egui::DragValue::new(&mut self.settings.scan_top_k)
+                            .speed(1)
+                            .range(SCAN_TOP_K_MIN..=SCAN_TOP_K_MAX),
+                    )
+                    .on_hover_text(
+                        "How many ranked HUTUBS listeners `--sofa-out-dir` exports (1..=96): an \
+                         A/B set for the Live Test. `--sofa-out` always writes the top-1 match.",
+                    );
+                });
+                let mut ranked_buf = self.settings.scan_sofa_out_dir.display().to_string();
+                let act = path_row(
+                    ui,
+                    "ranked SOFA folder",
+                    &mut ranked_buf,
+                    &mut self.settings.scan_sofa_out_dir,
+                    "path/to/ranked-sofas",
+                    "Directory for the top-k ranked subjects' ITD-customized SOFAs. Empty \
+                     leaves the ranked export off. Requires the HUTUBS match; the CLI creates \
+                     the directory when missing.",
+                    Some(PickTarget::ScanSofaOutDir),
+                );
+                if act.browse {
+                    let ctx = ui.ctx().clone();
+                    self.open_picker(&ctx, PickTarget::ScanSofaOutDir, Mode::Dir);
+                }
+                #[cfg(feature = "native-dialogs")]
+                if act.in_app {
+                    self.open_in_app_picker(PickTarget::ScanSofaOutDir, Mode::Dir);
+                }
             }
             ui.add_space(6.0);
             if self.settings.use_ear_graft {
@@ -4960,6 +4995,18 @@ impl App {
         );
         self.ear_side_rows(ui, "left");
         self.ear_side_rows(ui, "right");
+        ui.add_space(4.0);
+        ui.checkbox(
+            &mut self.settings.ear_auto_landmarks,
+            "detect the pinna landmarks automatically (no seed files)",
+        )
+        .on_hover_text(
+            "`--auto-landmarks`: proposes the 11 frame-0 pinna UVs from each ear's burst with \
+             the geometric template detector. It refuses a frame with no confident pinna, so a \
+             capture where detection fails still needs the manual seed JSONs above. The seed \
+             rows are ignored while this is on, and the CLI refuses the seed flags beside the \
+             flag.",
+        );
 
         ui.add_space(6.0);
         ui.strong("Head dimensions (HUTUBS Table 2, millimetres)");
@@ -7730,6 +7777,7 @@ impl App {
                 PickTarget::ScanRefOpcodes => "Choose optical calibration DNG",
                 PickTarget::ScanOut => "Choose scan output mesh",
                 PickTarget::ScanSofaOut => "Choose scan SOFA output",
+                PickTarget::ScanSofaOutDir => "Choose ranked SOFA output folder",
                 PickTarget::EarLeftBurst => "Choose left-ear v7.0 burst folder",
                 PickTarget::EarRightBurst => "Choose right-ear v7.0 burst folder",
                 PickTarget::EarLeftLandmarks => "Choose left-ear landmark seeds",
@@ -7885,6 +7933,18 @@ impl App {
                             self.mcp_refresh();
                         }
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("install prefix");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.mcp_install_prefix)
+                                .desired_width((ui.available_width() - 90.0).max(160.0))
+                                .font(egui::FontId::monospace(11.0)),
+                        )
+                        .on_hover_text(
+                            "`--install-prefix`: where setup_run installs the binaries. Empty \
+                             uses the CLI default (~/.local/bin).",
+                        );
+                    });
                     ui.checkbox(&mut self.mcp_enable_writes, "--enable-writes")
                         .on_hover_text(
                             "Allow the mutating tools (setup_run, daemon_start, daemon_stop, \
@@ -7895,10 +7955,18 @@ impl App {
                         .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_else(|| "abras-mcp".to_string());
-                    let command =
-                        mcp_command_line(&bin, &self.mcp_repo_text, self.mcp_enable_writes);
-                    let config =
-                        mcp_client_config(&bin, &self.mcp_repo_text, self.mcp_enable_writes);
+                    let command = mcp_command_line(
+                        &bin,
+                        &self.mcp_repo_text,
+                        self.mcp_enable_writes,
+                        &self.mcp_install_prefix,
+                    );
+                    let config = mcp_client_config(
+                        &bin,
+                        &self.mcp_repo_text,
+                        self.mcp_enable_writes,
+                        &self.mcp_install_prefix,
+                    );
                     ui.separator();
                     ui.label("Command (read-only, the default):");
                     ui.horizontal(|ui| {
@@ -9106,6 +9174,12 @@ impl App {
                     .parent()
                     .filter(|p| p.is_dir())
                     .map(PathBuf::from),
+                PickTarget::ScanSofaOutDir => self
+                    .settings
+                    .scan_sofa_out_dir
+                    .parent()
+                    .filter(|p| p.is_dir())
+                    .map(PathBuf::from),
                 PickTarget::EarLeftBurst => self
                     .settings
                     .ear_left_burst
@@ -9211,6 +9285,11 @@ impl App {
                         .save_file()
                         .into_iter()
                         .collect(),
+                    (PickTarget::ScanSofaOutDir, _) => dlg
+                        .set_title("Choose the ranked-sofa export folder")
+                        .pick_folder()
+                        .into_iter()
+                        .collect(),
                     (PickTarget::EarLeftLandmarks, _) => dlg
                         .set_title("Choose the left-ear landmark seed JSON")
                         .add_filter("Ear landmark seeds", &["json"])
@@ -9268,6 +9347,9 @@ impl App {
             PickTarget::ScanSofaOut => self
                 .browser
                 .set_single(Some(self.settings.scan_sofa_out.clone())),
+            PickTarget::ScanSofaOutDir => self
+                .browser
+                .set_single(Some(self.settings.scan_sofa_out_dir.clone())),
             PickTarget::EarLeftBurst => self
                 .browser
                 .set_single(Some(self.settings.ear_left_burst.clone())),
@@ -9377,6 +9459,11 @@ impl App {
             PickTarget::ScanSofaOut => {
                 if let Some(path) = paths.into_iter().next() {
                     self.settings.scan_sofa_out = path;
+                }
+            }
+            PickTarget::ScanSofaOutDir => {
+                if let Some(path) = paths.into_iter().next() {
+                    self.settings.scan_sofa_out_dir = path;
                 }
             }
             PickTarget::EarLeftBurst => {
@@ -11686,23 +11773,37 @@ fn mcp_quote(arg: &str) -> String {
 
 /// The command the MCP panel shows and copies: the binary PATH resolved, or
 /// `abras-mcp` when none did, with `--repo` and the opt-in write flag.
-fn mcp_command_line(bin: &str, repo: &str, writes: bool) -> String {
+fn mcp_command_line(bin: &str, repo: &str, writes: bool, install_prefix: &str) -> String {
     let mut s = mcp_quote(bin);
     s.push_str(" --repo ");
     s.push_str(&mcp_quote(repo));
+    if !install_prefix.is_empty() && !mcp_prefix_sabotage() {
+        s.push_str(" --install-prefix ");
+        s.push_str(&mcp_quote(install_prefix));
+    }
     if writes {
         s.push_str(" --enable-writes");
     }
     s
 }
 
+/// SABOTAGE (env-gated, test-only): omit `--install-prefix` from the copied
+/// command and the client config, so the MCP panel test reds.
+fn mcp_prefix_sabotage() -> bool {
+    std::env::var_os("ABRAS_SABOTAGE_GUI_MCP_PREFIX").is_some()
+}
+
 /// The sample MCP client config, in the `claude_desktop_config.json` shape
 /// `scripts/master-setup.sh --mcp-hint` prints.
-fn mcp_client_config(bin: &str, repo: &str, writes: bool) -> String {
+fn mcp_client_config(bin: &str, repo: &str, writes: bool, install_prefix: &str) -> String {
     let mut args = vec![
         serde_json::Value::from("--repo"),
         serde_json::Value::from(repo),
     ];
+    if !install_prefix.is_empty() && !mcp_prefix_sabotage() {
+        args.push(serde_json::Value::from("--install-prefix"));
+        args.push(serde_json::Value::from(install_prefix));
+    }
     if writes {
         args.push(serde_json::Value::from("--enable-writes"));
     }
@@ -13544,7 +13645,7 @@ mod tests {
         );
     }
 
-    /// The MCP panel per `docs/handoffs/gui-easy-mcp-buttons-2026-12-02.md`:
+    /// The MCP panel per `docs/design/gui-easy-mcp-buttons-2026-12-02.md`:
     /// a config panel, never a spawned server. The command and the client
     /// config must be copy-pasteable, so the path is shell-quoted and the JSON
     /// round-trips; the status line is a PATH walk, not a child process.
@@ -13553,12 +13654,24 @@ mod tests {
         let bin = "/home/u/.local/bin/abras-mcp";
         let repo = "/mnt/aosp/Projects/abras";
         assert_eq!(
-            mcp_command_line(bin, repo, false),
+            mcp_command_line(bin, repo, false, ""),
             "/home/u/.local/bin/abras-mcp --repo /mnt/aosp/Projects/abras"
         );
         assert_eq!(
-            mcp_command_line(bin, repo, true),
+            mcp_command_line(bin, repo, true, ""),
             "/home/u/.local/bin/abras-mcp --repo /mnt/aosp/Projects/abras --enable-writes"
+        );
+        // `--install-prefix` is the panel's own install target; without it the
+        // copied command installs into the CLI default (`~/.local/bin`). The
+        // directory is shell data like any other path.
+        assert_eq!(
+            mcp_command_line(bin, repo, false, "/opt/abras"),
+            "/home/u/.local/bin/abras-mcp --repo /mnt/aosp/Projects/abras \
+             --install-prefix /opt/abras"
+        );
+        assert!(
+            mcp_command_line(bin, "/tmp/a b", false, "/opt/a b").contains("'/opt/a b'"),
+            "an install prefix with a space must be quoted"
         );
 
         // A path with a space or a quote is data for the shell, never syntax.
@@ -13567,23 +13680,31 @@ mod tests {
         assert_eq!(mcp_quote(""), "''");
         assert_eq!(mcp_quote("safe/path-1.0"), "safe/path-1.0");
         assert!(
-            mcp_command_line(bin, "/tmp/a b", false).contains("'/tmp/a b'"),
+            mcp_command_line(bin, "/tmp/a b", false, "").contains("'/tmp/a b'"),
             "a repo path with a space must be quoted in the copied command"
         );
 
         let cfg: serde_json::Value =
-            serde_json::from_str(&mcp_client_config(bin, repo, false)).expect("config is JSON");
+            serde_json::from_str(&mcp_client_config(bin, repo, false, "")).expect("config is JSON");
         assert_eq!(cfg["mcpServers"]["abras"]["command"], bin);
         assert_eq!(
             cfg["mcpServers"]["abras"]["args"],
             serde_json::json!(["--repo", repo])
         );
         let cfg: serde_json::Value =
-            serde_json::from_str(&mcp_client_config(bin, repo, true)).expect("config is JSON");
+            serde_json::from_str(&mcp_client_config(bin, repo, true, "")).expect("config is JSON");
         assert_eq!(
             cfg["mcpServers"]["abras"]["args"],
             serde_json::json!(["--repo", repo, "--enable-writes"]),
             "the write flag must reach the client config too"
+        );
+        let cfg: serde_json::Value =
+            serde_json::from_str(&mcp_client_config(bin, repo, false, "/opt/abras"))
+                .expect("config is JSON");
+        assert_eq!(
+            cfg["mcpServers"]["abras"]["args"],
+            serde_json::json!(["--repo", repo, "--install-prefix", "/opt/abras"]),
+            "the install prefix must reach the client config too"
         );
 
         let window = method_source("mcp_window");
@@ -13591,6 +13712,7 @@ mod tests {
             "\"MCP server — abras-mcp\"",
             "mcp_command_line",
             "mcp_client_config",
+            "mcp_install_prefix",
             "copy_text",
             "add_enabled_ui(!running",
             "abras-mcp is not on PATH",
@@ -15031,13 +15153,13 @@ mod tests {
             window.contains("project_doc_url"),
             "project docs must render as links, not weak text"
         );
-        let url = project_doc_url("docs/handoffs/gui-atmos-hoa7-2026-12-02.md");
+        let url = project_doc_url("docs/design/gui-atmos-hoa7-2026-12-02.md");
         assert!(
             url.starts_with("file://"),
             "a project doc must be a link: {url}"
         );
         assert!(
-            url.ends_with("docs/handoffs/gui-atmos-hoa7-2026-12-02.md"),
+            url.ends_with("docs/design/gui-atmos-hoa7-2026-12-02.md"),
             "{url}"
         );
 

@@ -5561,7 +5561,6 @@ pub mod global_fit {
     /// [`HptfError::InvalidConfig`] instead of panicking); `n_taps` in
     /// `1..=n_fft`; `n_tail` is the half-Kaiser fade applied to the last
     /// samples (`0` disables it).
-    #[allow(clippy::too_many_arguments)]
     pub fn synthesize_minimum_phase_fir(
         control_pts: &[(f64, f64)],
         sample_rate: f64,

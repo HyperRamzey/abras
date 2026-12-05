@@ -294,7 +294,6 @@ pub fn graft_ears_to_skull_with_grid(
 /// Place both ears, concatenate them with the skull and repair the open
 /// patches into one watertight solid. Returns the fused solid and the ear
 /// footprints before remeshing.
-#[allow(clippy::too_many_arguments)]
 fn fuse_ears_to_skull(
     left: &EarGraft,
     right: &EarGraft,

@@ -24,8 +24,8 @@ read in this tree; line numbers are against these sha256 (first 16 hex):
 | `crates/abras-core/src/hrtf_dataset.rs` | `0f729362a457a6aa` |
 | `crates/abras-core/src/pipeline.rs` | `9e30d78ac0a844ab` |
 
-Target pipeline as recorded at `docs/handoffs/roadmap-temp-2026-11-28.md:1501-1548`
-(three contours; missing pieces at 1528). This note fills in the API-level design for
+Target pipeline as recorded in the 2026-11-28 working record (lines 1501-1548;
+three contours; missing pieces at 1528). This note fills in the API-level design for
 those missing pieces.
 
 **The one structural fact that drives the whole design:** the current synthesis already

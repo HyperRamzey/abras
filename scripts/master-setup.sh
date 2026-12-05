@@ -372,14 +372,25 @@ if [[ -z $verify_bin ]]; then
     verify_bin="$here/$CARGO_TARGET_DIR/release/abras-verify"
   fi
 fi
+# The cuda group's single-kernel SASS audit needs nvcc/cuobjdump. A `--cuda off`
+# install must not fail --require-all on the missing-toolkit informational row;
+# gate on the 13 host groups instead. CUDA-enabled builds still run all 14.
+verify_args=(--require-all)
+if ((!use_cuda)); then
+  for g in "${VERIFY_GROUPS[@]}"; do
+    if [[ $g != cuda ]]; then
+      verify_args+=(--group "$g")
+    fi
+  done
+fi
 if ((dry_run)); then
   echo "WOULD check verifier groups: $verify_bin --help"
-  echo "WOULD $verify_bin --require-all  (log: $log_dir/verify.log)"
+  echo "WOULD $verify_bin ${verify_args[*]}  (log: $log_dir/verify.log)"
 else
   verify_gate_groups "$verify_bin"
   mkdir -p "$log_dir"
   set +e
-  "$verify_bin" --require-all >"$log_dir/verify.log" 2>&1
+  "$verify_bin" "${verify_args[@]}" >"$log_dir/verify.log" 2>&1
   verify_status=$?
   set -e
   printf 'verify exit=%d\n' "$verify_status" >"$log_dir/verify.status"

@@ -6007,10 +6007,12 @@ impl HeadTrackedRoomDecoder {
 /// only: `0`, `false`, empty or any other value leaves the rotation intact, so a
 /// profiling matrix that exports every flag as `0` cannot perturb a green run.
 ///
-/// Unlike this file's unit-test-only hooks, this switch is compiled into library
-/// builds: `abras-verify` is an integration consumer and builds this crate without
-/// `cfg(test)`, so a test-gated switch would silently stop sabotaging the harness
-/// check. Read once per process; production never sets it.
+/// Form C (policy §1.3): `abras-verify` is an integration consumer and builds this
+/// crate without `cfg(test)`, so the reader exists in unit-test and `test-support`
+/// builds, and a verify run that arms it must build with `--features test-support`
+/// (abras-verify forwards the feature to abras-core). The shipped twin is `false`;
+/// read once per process; production never sets it.
+#[cfg(any(test, feature = "test-support"))]
 fn head_decoder_no_rotate_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -6020,6 +6022,12 @@ fn head_decoder_no_rotate_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped renderer always applies the pose rotation.
+#[cfg(not(any(test, feature = "test-support")))]
+fn head_decoder_no_rotate_sabotage() -> bool {
+    false
 }
 
 /// One normalized biquad section of an [`HptfStage`]: `a0` is divided out, so the
@@ -9973,9 +9981,11 @@ fn recenter_off_sabotage() -> bool {
 /// successfully applied block (without failing `set_pose`), so the daemon
 /// `submit_errors` copy (O-3) can be exercised end to end.
 ///
-/// Always compiled: `abras-pipewire`'s `daemon_tracking_telemetry_reports_submit_errors`
-/// links this library without `cfg(test)`, so the leg cannot be test-gated. The
-/// read is cached once per process and `0`/empty never enables it.
+/// Form C (policy §1.3): `abras-pipewire`'s `daemon_tracking_telemetry_reports_submit_errors`
+/// links this library without `cfg(test)`, so that run must build abras-pipewire with
+/// `--features test-support` (it forwards the feature to abras-core). The shipped twin
+/// is `false`; the read is cached once per process and `0`/empty never enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn pose_submit_fail_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -9987,18 +9997,23 @@ fn pose_submit_fail_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped pump never fabricates a refused submit.
+#[cfg(not(any(test, feature = "test-support")))]
+fn pose_submit_fail_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_LATENCY_ONE_HOP=1`: make [`LateHoaBusRenderer::latency_samples`]
 /// report the engine-only latency, omitting the facade's one-hop output staging.
 /// That is the daemon bug class where `engine_latency_samples()` was used where the
 /// facade's total was meant, so `tests/facade_latency_contract.rs` goes red.
 ///
-/// Unlike the unit-test legs above, this hook is compiled into library builds on
-/// purpose: `tests/facade_latency_contract.rs` is an integration test, so the crate
-/// under test is built without `cfg(test)` and a test-gated switch would silently
-/// stop sabotaging the contract run. Same precedent as `room.rs`'s
-/// `fdtd_zero_prev_sabotage` (`room.rs:5779-5791`), which documents the identical
-/// integration-test reason. Read once per process; only an explicit `1`/`true`
-/// enables it.
+/// Form C (policy §1.3): `tests/facade_latency_contract.rs` links the crate without
+/// `cfg(test)`, so the reader exists in unit-test and `test-support` builds and that
+/// contract run must pass `--features test-support`. Same precedent as `room.rs`'s
+/// `fdtd_zero_prev_sabotage`. The shipped twin is `false`; read once per process;
+/// only an explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn late_bus_latency_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -10010,15 +10025,22 @@ fn late_bus_latency_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped facade always reports its one-hop staging.
+#[cfg(not(any(test, feature = "test-support")))]
+fn late_bus_latency_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_LATE_BUS_DECODER_LATENCY=1`: make
 /// [`LateHoaBusEngine::latency_samples`] drop the MagLS bulk delay retained by the
 /// base decoder, restoring the pre-P-1 report (baked pre-delay only). The measured
 /// channel onset then sits `time_shift` samples after the reported latency and
 /// `late_hoa_bus_decoder_latency_matches_the_measured_onset_on_both_paths` goes red.
 ///
-/// Always compiled: the leg spans the bypass and engaged paths and the same value
-/// feeds `LateHoaBusRenderer`, so an integration consumer must see the real report
-/// without `cfg(test)`. Read once per process; only an explicit `1`/`true` enables it.
+/// Form C (policy §1.3): the leg spans the bypass and engaged paths and an integration
+/// consumer must arm it under `--features test-support`; the shipped twin always reports
+/// the current latency. Read once per process; only an explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn late_bus_decoder_latency_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -10028,6 +10050,12 @@ fn late_bus_decoder_latency_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped engine always reports the MagLS bulk delay.
+#[cfg(not(any(test, feature = "test-support")))]
+fn late_bus_decoder_latency_sabotage() -> bool {
+    false
 }
 
 /// Test hook: `ABRAS_SABOTAGE_LATE_BUS_IDENTITY_ROTATION=1` makes
@@ -10126,9 +10154,11 @@ fn measured_none_sabotage() -> bool {
 /// discard the room MagLS decoder it folded with instead of retaining it, so
 /// the option-A [`KernelBank::room_decoder`] contract test goes red.
 ///
-/// Always compiled: `crates/abras-core/tests/room_decoder_contract.rs` links the
-/// library without `cfg(test)`, so the leg cannot be test-gated. The read is
-/// cached once per process and `0`/empty never enables it.
+/// Form C (policy §1.3): `crates/abras-core/tests/room_decoder_contract.rs` links the
+/// library without `cfg(test)`, so that contract run must pass `--features test-support`;
+/// the shipped twin keeps the retained decoder. The read is cached once per process and
+/// `0`/empty never enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn room_decoder_drop_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -10140,13 +10170,21 @@ fn room_decoder_drop_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped bank always retains the room decoder it folded with.
+#[cfg(not(any(test, feature = "test-support")))]
+fn room_decoder_drop_sabotage() -> bool {
+    false
+}
+
 /// Test hook: `ABRAS_SABOTAGE_ROOM_TAIL_NO_PRE_DELAY=1` omits the causal
 /// pre-delay term from [`KernelBank::room_tail_duration_s`], so the fold-formula
 /// contract test goes red.
 ///
-/// Always compiled: `crates/abras-core/tests/room_decoder_contract.rs` links the
-/// library without `cfg(test)`, so the leg cannot be test-gated. The read is
-/// cached once per process and `0`/empty never enables it.
+/// Form C (policy §1.3): `crates/abras-core/tests/room_decoder_contract.rs` links the
+/// library without `cfg(test)`, so that contract run must pass `--features test-support`;
+/// the shipped twin always keeps the causal pre-delay term. The read is cached once per
+/// process and `0`/empty never enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn room_tail_no_pre_delay_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -10156,6 +10194,12 @@ fn room_tail_no_pre_delay_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped tail duration always includes the pre-delay term.
+#[cfg(not(any(test, feature = "test-support")))]
+fn room_tail_no_pre_delay_sabotage() -> bool {
+    false
 }
 
 /// Test hook: `ABRAS_SABOTAGE_ROOM_SKIP=1` treats every preset room as anechoic

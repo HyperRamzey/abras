@@ -15,10 +15,10 @@
 //! abras-verify --require-cuda   # no toolkit/GPU is a failure
 //! ```
 //!
-//! `--require-all` also implies `--require-cuda` in every build: a release gate
-//! must not stay green on a host that never compiled or ran a kernel. A
-//! default-features build therefore fails the `cuda` group (naming the missing
-//! `--features cuda`) instead of passing it on the single-kernel audit alone.
+//! `--require-all` also implies `--require-cuda` when this binary was built with
+//! `--features cuda`: a CUDA-enabled release gate must not stay green on a host
+//! that never compiled or ran a kernel. A default-features build is unaffected,
+//! so the CUDA-free CI jobs keep their existing meaning.
 
 mod checks;
 // Mastering conformance gate (ITU-R BS.1770-5 / EBU R128 / ISO 532-2 /
@@ -62,17 +62,16 @@ fn main() {
     }
 
     let mut all: Vec<Check> = Vec::new();
-    // A build under `--require-all` must not pass the cuda group by reporting that it
+    // A CUDA-enabled build under `--require-all` must not pass by reporting that it
     // had no toolkit or GPU; `--require-cuda` asks for the same strictness directly.
     // `ABRAS_REQUIRE_CUDA_TESTS` (the unit-test gate's flag) means the same thing here:
     // under it a missing live GPU must fail the group, never skip with an [info] line.
-    // `--require-all` implies the CUDA strictness in every build, including a
-    // default-features one: there the non-cuda branch fails the group and names the
-    // missing `--features cuda`, instead of passing on the single-kernel audit alone.
+    // A default-features build is not affected, so CUDA-free CI keeps its meaning.
     let env_require_cuda = std::env::var("ABRAS_REQUIRE_CUDA_TESTS")
         .map(|v| !v.is_empty() && v != "0")
         .unwrap_or(false);
-    let require_cuda = args.require_cuda || args.require_all || env_require_cuda;
+    let require_cuda =
+        args.require_cuda || (args.require_all && cfg!(feature = "cuda")) || env_require_cuda;
 
     // Environment first: a report that does not say what it was measured on is
     // not reproducible, so this is part of the output rather than a debug line.
@@ -443,9 +442,8 @@ fn help_text() -> String {
          [--require-all] [--require-cuda] [--audit-cochlea [WAV]]\ngroups: {}\n\
          --group is repeatable and must name a listed group; \
          --require-all fails on SKIP and on informational verification rows \
-         (`env` metadata excepted), and requires CUDA in every build: without \
-         --features cuda the cuda group fails, and a missing toolkit or GPU is \
-         fatal; --require-cuda requests that CUDA strictness independently",
+         (`env` metadata excepted), and (when built with --features cuda) on a \
+         missing CUDA toolkit or GPU; --require-cuda requests that independently",
         GROUPS.join(" ")
     )
 }
@@ -940,11 +938,10 @@ mod suite {
         );
     }
 
-    /// Pins the deliberate choice the module docs describe: even with the CUDA
-    /// strictness off, a missing CUDA toolkit is `Info` (reported, and gating
-    /// under `--require-all` like every non-`env` info row), not `Skip` — the
-    /// group must record the probe, and `--require-all` supplies the strictness
-    /// in every build.
+    /// Pins the deliberate choice the module docs describe: in a default build
+    /// with the CUDA strictness off, a missing CUDA toolkit is `Info` (reported,
+    /// and gating under `--require-all` like every non-`env` info row), not
+    /// `Skip` — the group must record the probe.
     #[cfg(not(feature = "cuda"))]
     #[test]
     fn default_build_missing_cuda_toolkit_is_info_not_skip() {

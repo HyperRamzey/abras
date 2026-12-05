@@ -130,7 +130,8 @@ sabotage_leg!(
 );
 sabotage_leg!(
     /// `ABRAS_SABOTAGE_TP_TAP_ORDER=1`: pair the oldest coefficients with the
-    /// newest samples, so `streaming_matches_the_naive_cascade` reds.
+    /// newest samples, so `streaming_matches_the_naive_cascade` reds and the
+    /// under-read sweep reds at the probed f_norm 0.450 edge (+3.70 dB over-read).
     tp_tap_order_sabotage,
     "ABRAS_SABOTAGE_TP_TAP_ORDER"
 );
@@ -1545,7 +1546,8 @@ mod tests {
     /// over frequency and phase must not be worse than `20·log10(cos(pi·f_norm/n))`.
     ///
     /// The non-ignored run sweeps step 0.02 with 12 phase offsets; the `#[ignore]`
-    /// variant sweeps step 0.01 with 24 offsets and so hits f_norm 0.45 exactly.
+    /// variant sweeps step 0.01 with 24. Both probe f_norm 0.45 explicitly, so the
+    /// corner Attachment 1 tabulates is evaluated by the gating run too.
     /// Both print every ratio's worst under-read, worst over-read and tightest
     /// margin against the allowance. The `Ratio` constants were set from the
     /// `accuracy::table` diagnostic, which is also `#[ignore]`.
@@ -1592,13 +1594,10 @@ mod tests {
             // same frequency rather than at the corner: see the note on `sweep_underread`.
             let mut margin = (f64::INFINITY, 0.0f64);
             let mut d = Detector::new(r);
-            let mut fnorm = 0.02f64;
-            // Not 0.5: a sine at exactly Nyquist sampled at integers is sin(pi*i), which
-            // is zero everywhere, so the sweep would "measure" the noise floor of sin().
-            // A true Nyquist tone is an alternating sequence and has its own test.
-            // All banks are stated and bounded for content up to BAND_EDGE (0.45 fs).
-            let top = BAND_EDGE + 1e-4;
-            while fnorm <= top {
+            let mut probe = |fnorm: f64,
+                             worst: &mut (f64, f64),
+                             over: &mut (f64, f64),
+                             margin: &mut (f64, f64)| {
                 for k in 0..offsets {
                     let phase = std::f64::consts::PI * 2.0 * k as f64 / offsets as f64;
                     let x = sine(fnorm * FS, 1.0, 4096, phase);
@@ -1610,18 +1609,31 @@ mod tests {
                     d.push_block(&x[1024..]);
                     let db = db_from_peak(d.peak());
                     if db < worst.0 {
-                        worst = (db, fnorm);
+                        *worst = (db, fnorm);
                     }
                     if db > over.0 {
-                        over = (db, fnorm);
+                        *over = (db, fnorm);
                     }
                     let m = db - r.bound_db(fnorm);
                     if m < margin.0 {
-                        margin = (m, fnorm);
+                        *margin = (m, fnorm);
                     }
                 }
+            };
+            let mut fnorm = 0.02f64;
+            // Not 0.5: a sine at exactly Nyquist sampled at integers is sin(pi*i), which
+            // is zero everywhere, so the sweep would "measure" the noise floor of sin().
+            // A true Nyquist tone is an alternating sequence and has its own test.
+            // All banks are stated and bounded for content up to BAND_EDGE (0.45 fs).
+            let top = BAND_EDGE + 1e-4;
+            while fnorm <= top {
+                probe(fnorm, &mut worst, &mut over, &mut margin);
                 fnorm += step;
             }
+            // The grid never lands on the Attachment-1 corner itself (0.02 steps stop
+            // at 0.44), so probe f_norm 0.45 explicitly: the bound the standard
+            // tabulates at the band edge must be evaluated, not interpolated.
+            probe(BAND_EDGE, &mut worst, &mut over, &mut margin);
             report.push((r, worst, over, margin));
         }
         for (r, worst, over, margin) in &report {

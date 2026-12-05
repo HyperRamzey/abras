@@ -102,10 +102,7 @@ fn cdylib_path() -> PathBuf {
 /// per-unit build directories `cargo test` emits.
 fn artifact_candidates(root: &Path, profile: &str, name: &str) -> Vec<PathBuf> {
     let mut candidates = vec![root.join(profile).join(name), root.join(name)];
-    let units = root
-        .join(profile)
-        .join("build")
-        .join("abras-relay-vst3");
+    let units = root.join(profile).join("build").join("abras-relay-vst3");
     if let Ok(entries) = std::fs::read_dir(&units) {
         for entry in entries.flatten() {
             candidates.push(entry.path().join("out").join(name));
@@ -151,7 +148,7 @@ fn assert_wrong_platform_entries_absent(library: &libloading::Library) {
     for symbol in FOREIGN_ENTRIES {
         // SAFETY: an absence check only resolves the address; the signature is
         // irrelevant because the lookup must fail.
-        let found = unsafe { library.get::<unsafe extern "system" fn() -> bool>(*symbol) };
+        let found = unsafe { library.get::<unsafe extern "system" fn() -> bool>(symbol) };
         assert!(
             found.is_err(),
             "wrong-platform entry point {:?} leaked into this build",

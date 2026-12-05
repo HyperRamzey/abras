@@ -27,7 +27,7 @@
 //! ## Recorded Golden reproduction (2026-11-29 capture)
 //!
 //! With [`recorded_capture_profile`] this reproduces the two distances recorded
-//! in `docs/handoffs/roadmap-temp-2026-11-28.md`: pp61 = 0.762244 (recorded
+//! in the operator's 2026-11-28 working record: pp61 = 0.762244 (recorded
 //! 0.762) and pp67 = 0.806909 (recorded 0.807). The recorded *list order*
 //! (pp52, pp61, pp36, pp67, pp59, pp8) is a curated role list from the capture
 //! session, not the distance ranking: the ranking is pp61, pp67, pp66, pp59,

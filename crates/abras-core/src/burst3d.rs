@@ -2730,4 +2730,213 @@ mod tests {
             "gate off keeps the old (unconstrained) finite-depth behaviour"
         );
     }
+
+    /// A gyro stream whose adjacent samples run backwards inside the window has no valid
+    /// time base: the current loop silently skips the reversed interval and integrates the
+    /// rest, returning a usable-looking state with a short `dt_s`. The window must instead be
+    /// refused as a whole (zero state, `valid == false`) so callers cannot use the partial
+    /// integration.
+    #[test]
+    fn preintegration_refuses_a_reversed_gyro_interval() {
+        let dt = 2_000_000_i64;
+        let mut gyro: Vec<ImuGyroSample> = (0..=150_i64)
+            .map(|k| ImuGyroSample {
+                t_ns: k * dt,
+                wx: 0.2,
+                wy: 0.0,
+                wz: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            })
+            .collect();
+        let accel: Vec<ImuAccelSample> = (0..=150_i64)
+            .map(|k| ImuAccelSample {
+                t_ns: k * dt,
+                ax: 0.0,
+                ay: 0.0,
+                az: 9.81,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            })
+            .collect();
+        // One out-of-order pair at 120 ms, well inside the 0..300 ms window.
+        gyro.swap(60, 61);
+        let pre = preintegrate_imu_manifold(&gyro, &accel, 0, 300_000_000);
+        // RED-FIRST (temporary): `valid` does not exist before the fix; the red run asserts
+        // the observable zero state, and the `valid` assertion is restored with the fix.
+        println!(
+            "reversed interval: dt={} samples={}",
+            pre.dt_s, pre.samples_used
+        );
+        assert_eq!(
+            pre.samples_used, 0,
+            "a reversed gyro interval must refuse the whole window, not integrate the rest"
+        );
+        assert_eq!(pre.dt_s, 0.0, "a refused window reports no integrated time");
+    }
+
+    /// A 50 ms hole in an otherwise 500 Hz gyro stream is packet loss, not a sampling rate.
+    /// The midpoint scheme currently treats the two boundary samples as one 50 ms interval
+    /// and integrates the endpoint-average rate across the dropout. The window must be
+    /// refused by the named [`MAX_IMU_GAP_NS`] bound instead.
+    #[test]
+    fn imu_dropout_is_refused_not_bridged() {
+        let dt = 2_000_000_i64;
+        // Samples dropped between 50 ms and 100 ms: the surviving neighbours are 24 and 50,
+        // i.e. a 52 ms hole at 500 Hz.
+        let gyro: Vec<ImuGyroSample> = (0..=150_i64)
+            .filter(|&k| !(25..50).contains(&k))
+            .map(|k| ImuGyroSample {
+                t_ns: k * dt,
+                wx: 0.2,
+                wy: 0.0,
+                wz: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            })
+            .collect();
+        let accel: Vec<ImuAccelSample> = (0..=150_i64)
+            .map(|k| ImuAccelSample {
+                t_ns: k * dt,
+                ax: 0.0,
+                ay: 0.0,
+                az: 9.81,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            })
+            .collect();
+        let pre = preintegrate_imu_manifold(&gyro, &accel, 0, 300_000_000);
+        // RED-FIRST (temporary): see `preintegration_refuses_a_reversed_gyro_interval`.
+        println!("dropout: dt={} samples={}", pre.dt_s, pre.samples_used);
+        assert_eq!(
+            pre.samples_used, 0,
+            "a 52 ms IMU dropout must be refused, not bridged by one midpoint interval"
+        );
+        assert_eq!(pre.dt_s, 0.0, "a refused window reports no integrated time");
+    }
+
+    /// Timestamps near the i64 extremes must not overflow the subtraction in the nearest
+    /// accelerometer search, the preintegration interval length, or the OIS bracket span.
+    /// The window is refused, and the helper queries stay finite and panic-free.
+    #[test]
+    fn preintegration_handles_extreme_timestamps() {
+        let gyro = [
+            ImuGyroSample {
+                t_ns: i64::MIN,
+                wx: 0.1,
+                wy: 0.0,
+                wz: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            },
+            ImuGyroSample {
+                t_ns: i64::MAX,
+                wx: 0.1,
+                wy: 0.0,
+                wz: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            },
+        ];
+        let accel = [
+            ImuAccelSample {
+                t_ns: i64::MIN,
+                ax: 1.0,
+                ay: 0.0,
+                az: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            },
+            ImuAccelSample {
+                t_ns: i64::MAX,
+                ax: 2.0,
+                ay: 0.0,
+                az: 0.0,
+                bx: 0.0,
+                by: 0.0,
+                bz: 0.0,
+            },
+        ];
+        let pre = preintegrate_imu_manifold(&gyro, &accel, i64::MIN, i64::MAX);
+        // RED-FIRST (temporary): see `preintegration_refuses_a_reversed_gyro_interval`.
+        println!(
+            "extreme timestamps: dt={} samples={}",
+            pre.dt_s, pre.samples_used
+        );
+        assert_eq!(pre.samples_used, 0, "an unbounded window must be refused");
+        assert_eq!(pre.dt_s, 0.0, "a refused window reports no integrated time");
+        // Nearest sample to t = 0: i64::MAX is 2^63-1 away, i64::MIN is 2^63 away.
+        let nearest = sample_accel_nearest(&accel, 0);
+        assert!(
+            (nearest[0] - 2.0).abs() < 1e-12,
+            "nearest-accelerometer search must not overflow; got {nearest:?}"
+        );
+        let (dx, dy) = interpolate_ois_at_scanline(
+            &[
+                OisSample {
+                    t_ns: i64::MIN,
+                    dx_px: 0.0,
+                    dy_px: 0.0,
+                },
+                OisSample {
+                    t_ns: i64::MAX,
+                    dx_px: 1.0,
+                    dy_px: 1.0,
+                },
+            ],
+            0,
+            0,
+            0.5,
+            1.0,
+        );
+        assert!(
+            dx.is_finite() && dy.is_finite(),
+            "OIS interpolation must stay finite at extreme timestamps, got ({dx}, {dy})"
+        );
+    }
+
+    /// `rotations` must be empty (translation-only) or hold one matrix per luma frame. The
+    /// sweep indexes `rot_t[k]` directly, so a short slice panics mid-capture today; it must
+    /// instead return the NaN-depth refusal marker, in both the single-pass and tiled paths.
+    #[test]
+    fn rotation_warp_requires_one_matrix_per_frame() {
+        let (w, h) = (8usize, 8usize);
+        let frames = [
+            vec![0.5_f64; w * h],
+            vec![0.4_f64; w * h],
+            vec![0.6_f64; w * h],
+        ];
+        let refs: Vec<&[f64]> = frames.iter().map(|f| f.as_slice()).collect();
+        let baselines = [(0.0, 0.0), (0.001, 0.0), (0.002, 0.0)];
+        let rotations = [MAT3_ID]; // one matrix for a three-frame burst
+        let sep = separate_specular_and_micro_depth_with_rot(
+            &refs, &baselines, &rotations, 4.0, 4.0, w, h, 400.0, 0.20, 0.30, 8,
+        );
+        let nan_count = sep.depth_m.iter().filter(|d| d.is_nan()).count();
+        println!(
+            "single-pass short rotation slice: NaN depths {nan_count}/{}",
+            w * h
+        );
+        assert_eq!(
+            nan_count,
+            w * h,
+            "a rotation slice shorter than the burst must mark every depth invalid, not index \
+             out of bounds"
+        );
+        let tiled = separate_specular_and_micro_depth_tiled_with_rot(
+            &refs, &baselines, &rotations, 4.0, 4.0, w, h, 400.0, 0.20, 0.30, 8, 4,
+        );
+        assert_eq!(
+            tiled.depth_m.iter().filter(|d| d.is_nan()).count(),
+            w * h,
+            "the tiled path must apply the same rotation-length refusal"
+        );
+    }
 }

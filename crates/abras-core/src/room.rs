@@ -6379,11 +6379,11 @@ pub(crate) fn sabotage_flag_enabled(value: Option<&str>) -> bool {
 /// `ABRAS_SABOTAGE_FDTD_ZERO_PREV=1`: inject the FDTD impulse with the pre-fix
 /// zero companion state (`p_prev = 0`).
 ///
-/// Unlike the unit-test legs below, this hook is compiled into library builds
-/// on purpose: `tests/room_bass_contract.rs` is an integration test, so the
-/// crate under test is built without `cfg(test)` and a test-gated switch would
-/// silently stop sabotaging the contract run. Read once per process; only an
-/// explicit `1`/`true` enables it.
+/// Form C (policy §1.3): `tests/room_bass_contract.rs` links the crate without
+/// `cfg(test)`, so the reader exists in unit-test and `test-support` builds and
+/// that contract run must pass `--features test-support`. The shipped twin is
+/// `false`; read once per process; only an explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn fdtd_zero_prev_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -6395,13 +6395,20 @@ fn fdtd_zero_prev_sabotage() -> bool {
     })
 }
 
+/// Release twin: the shipped FDTD always carries its companion state.
+#[cfg(not(any(test, feature = "test-support")))]
+fn fdtd_zero_prev_sabotage() -> bool {
+    false
+}
+
 /// `ABRAS_SABOTAGE_FDTD_SCALAR_BOUNDARY=1`: collapse
 /// [`RoomGeometry::boundary_beta_map`] to the pre-I-3 area-weighted scalar at
 /// every boundary voxel, so the per-wall coefficients no longer reach the FDTD
 /// update and `per_wall_fdtd_boundary_changes_the_control_room_low_band_decay`
-/// goes red. Compiled into library builds for the same integration-test reason as
+/// goes red. Form C for the same integration-test reason as
 /// [`fdtd_zero_prev_sabotage`]; read once per process; only an explicit `1`/`true`
 /// enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn fdtd_scalar_boundary_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -6411,6 +6418,12 @@ fn fdtd_scalar_boundary_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped boundary map always uses the per-wall coefficients.
+#[cfg(not(any(test, feature = "test-support")))]
+fn fdtd_scalar_boundary_sabotage() -> bool {
+    false
 }
 
 // Unit-test sabotage switches from the a14 acceptance list. Each has the same
@@ -6619,9 +6632,10 @@ fn uniform_boundary_dispatch_sabotage() -> bool {
 
 /// `ABRAS_SABOTAGE_FDTD_OLD_STITCH=1`: restore the pre-fix room seam (12 dB/oct
 /// ISM high-pass, modal layer written at `pre_delay`, rectangular truncation,
-/// squared first-order FDTD low-pass). Compiled into library builds for the
-/// same integration-test reason as [`fdtd_zero_prev_sabotage`]; read once per
-/// process; only an explicit `1`/`true` enables it.
+/// squared first-order FDTD low-pass). Form C for the same integration-test
+/// reason as [`fdtd_zero_prev_sabotage`]; read once per process; only an
+/// explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn fdtd_old_stitch_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -6631,6 +6645,12 @@ fn fdtd_old_stitch_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped seam always uses the current stitch.
+#[cfg(not(any(test, feature = "test-support")))]
+fn fdtd_old_stitch_sabotage() -> bool {
+    false
 }
 
 /// Partition schedule of the World-Space NUPOLA late bus: 8 x 256 head taps then
@@ -7491,10 +7511,11 @@ fn room_late_bus_cache_retained_bytes() -> usize {
 /// the cache keeps the folded set alive for the process lifetime, so
 /// `late_bus_cache_releases_filters_once_the_consumer_drops_them` reds.
 ///
-/// Compiled into library builds like the FDTD hooks, not behind `cfg(test)`:
-/// integration tests link the crate under test without `cfg(test)`, so a
-/// test-gated switch would silently compile the leg out of a contract run.
+/// Form C (policy §1.3) like the FDTD hooks: the reader exists in unit-test and
+/// `test-support` builds, so a contract run that arms it must pass
+/// `--features test-support`; the shipped twin is `false`.
 /// Read once per process; only an explicit `1`/`true` enables it.
+#[cfg(any(test, feature = "test-support"))]
 fn late_bus_cache_retain_sabotage() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
@@ -7504,6 +7525,12 @@ fn late_bus_cache_retain_sabotage() -> bool {
                 .as_deref(),
         )
     })
+}
+
+/// Release twin: the shipped cache never holds the folded set.
+#[cfg(not(any(test, feature = "test-support")))]
+fn late_bus_cache_retain_sabotage() -> bool {
+    false
 }
 
 /// `ABRAS_SABOTAGE_VELVET_FLAG=1`: hardcode the late-bus carrier to the
